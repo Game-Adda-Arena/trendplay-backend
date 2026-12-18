@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server';
+import { NextResponse } from 'next/server.js';
 
 function getAllowedOrigins() {
   const raw = process.env.ALLOWED_ORIGINS || 'http://localhost:3000,http://localhost:3002';

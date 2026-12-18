@@ -10,10 +10,11 @@ export async function OPTIONS(request) {
 }
 
 export async function GET(request) {
-  // Optional bearer guard when invoked by external keep-alive cron jobs
   const expectedSecret = process.env.CRON_SECRET;
   const providedAuth = request.headers.get('authorization');
-  if (expectedSecret && providedAuth && providedAuth !== `Bearer ${expectedSecret}`) {
+  const isAuthorized = Boolean(expectedSecret && providedAuth === `Bearer ${expectedSecret}`);
+
+  if (expectedSecret && providedAuth && !isAuthorized) {
     return jsonResponse(request, { ok: false, error: 'Unauthorized health token' }, { status: 401 });
   }
 
@@ -32,11 +33,17 @@ export async function GET(request) {
     }
   }
 
-  return jsonResponse(request, {
+  const basePayload = {
     ok: dbStatus === 'ok' || dbStatus === 'unconfigured',
     service: 'gameadda-backend',
-    db: dbStatus,
-    istDate: getIstDateString(),
-    env: process.env.APP_ENV || process.env.NODE_ENV || 'development'
-  });
+    istDate: getIstDateString()
+  };
+
+  // Only include internal db/env detail when CRON_SECRET is unset (dev) or caller is authorized
+  if (!expectedSecret || isAuthorized) {
+    basePayload.db = dbStatus;
+    basePayload.env = process.env.APP_ENV || process.env.NODE_ENV || 'development';
+  }
+
+  return jsonResponse(request, basePayload);
 }

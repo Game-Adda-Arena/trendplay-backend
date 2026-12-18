@@ -1,4 +1,4 @@
-import { getServiceClient } from '@/lib/supabase';
+import { getServiceClient, isServiceRoleConfigured } from '@/lib/supabase';
 import { requireAdmin, writeAuditLog } from '@/lib/auth';
 import { adminPuzzleCreateSchema } from '@/lib/validation';
 import { jsonResponse, errorResponse, optionsResponse } from '@/lib/http';
@@ -12,6 +12,7 @@ export async function OPTIONS(request) {
 export async function GET(request) {
   const auth = await requireAdmin(request, ['super_admin', 'admin', 'editor']);
   if (auth.error) return errorResponse(request, auth.error, auth.status, 'FORBIDDEN');
+  if (!isServiceRoleConfigured()) return errorResponse(request, 'Service not configured', 503, 'DB_UNCONFIGURED');
 
   const service = getServiceClient();
   const { data, error } = await service
@@ -37,6 +38,11 @@ export async function POST(request) {
 
   const parsed = adminPuzzleCreateSchema.safeParse(body);
   if (!parsed.success) return errorResponse(request, parsed.error.issues[0]?.message || 'Invalid puzzle payload', 400);
+  if (!isServiceRoleConfigured()) return errorResponse(request, 'Service not configured', 503, 'DB_UNCONFIGURED');
+
+  if (!parsed.data.solutionPayload || typeof parsed.data.solutionPayload.answer === 'undefined' || String(parsed.data.solutionPayload.answer).trim() === '') {
+    return errorResponse(request, 'solutionPayload must include a non-empty answer field', 400, 'INVALID_SOLUTION');
+  }
 
   const service = getServiceClient();
   const { data: game } = await service
@@ -66,6 +72,17 @@ export async function POST(request) {
     .single();
 
   if (error) return errorResponse(request, 'Failed to save puzzle', 500, 'DB_ERROR');
+
+  await service.from('puzzle_schedule').upsert(
+    {
+      game_id: game.id,
+      daily_puzzle_id: data.id,
+      scheduled_date: data.puzzle_date,
+      status: data.is_published ? 'published' : 'scheduled',
+      scheduled_by: auth.user.id
+    },
+    { onConflict: 'game_id,scheduled_date' }
+  );
 
   await writeAuditLog({
     adminUserId: auth.user.id,

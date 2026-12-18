@@ -81,8 +81,22 @@ export async function POST(request, { params }) {
       })
       .select('id, attempts_used, is_completed, started_at')
       .single();
-    if (createErr) return errorResponse(request, 'Could not initialize session', 500, 'DB_ERROR');
-    session = created;
+
+    if (createErr) {
+      if (createErr.code === '23505') {
+        const { data: retry } = await service
+          .from('game_sessions')
+          .select('id, attempts_used, is_completed, started_at')
+          .eq('user_id', auth.user.id)
+          .eq('daily_puzzle_id', puzzle.id)
+          .eq('mode', 'daily')
+          .maybeSingle();
+        session = retry;
+      }
+      if (!session) return errorResponse(request, 'Could not initialize session', 500, 'DB_ERROR');
+    } else {
+      session = created;
+    }
   }
 
   if (session.is_completed) {
@@ -102,7 +116,7 @@ export async function POST(request, { params }) {
   const nextAttempt = session.attempts_used + 1;
   const finished = evaluation.isCorrect || nextAttempt >= maxAttempts;
 
-  await service.from('puzzle_attempts').insert({
+  const { error: attemptErr } = await service.from('puzzle_attempts').insert({
     session_id: session.id,
     user_id: auth.user.id,
     daily_puzzle_id: puzzle.id,
@@ -111,6 +125,13 @@ export async function POST(request, { params }) {
     evaluation_payload: evaluation,
     is_correct: evaluation.isCorrect
   });
+
+  if (attemptErr) {
+    if (attemptErr.code === '23505') {
+      return errorResponse(request, 'Concurrent attempt detected. Please retry.', 409, 'ATTEMPT_CONFLICT');
+    }
+    return errorResponse(request, 'Could not record attempt', 500, 'DB_ERROR');
+  }
 
   await service
     .from('game_sessions')
