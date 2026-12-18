@@ -1,18 +1,9 @@
-import { randomBytes } from 'crypto';
 import { getServiceClient, isServiceRoleConfigured } from '@/lib/supabase';
 import { requireUser } from '@/lib/auth';
 import { createRoomSchema } from '@/lib/validation';
+import { createRoomWithRetry } from '@/lib/multiplayer';
 import { jsonResponse, errorResponse, optionsResponse } from '@/lib/http';
 import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
-
-const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-
-function generateRoomCode() {
-  const bytes = randomBytes(6);
-  let code = '';
-  for (let i = 0; i < 6; i++) code += ALPHABET[bytes[i] % ALPHABET.length];
-  return code;
-}
 
 export async function OPTIONS(request) {
   return optionsResponse(request);
@@ -54,21 +45,16 @@ export async function POST(request) {
     .eq('id', auth.user.id)
     .maybeSingle();
 
-  const roomCode = generateRoomCode();
-  const { data: room, error } = await service
-    .from('multiplayer_rooms')
-    .insert({
-      room_code: roomCode,
-      game_id: game.id,
-      host_user_id: auth.user.id,
-      max_players: parsed.data.maxPlayers,
-      total_rounds: parsed.data.totalRounds,
-      status: 'waiting'
-    })
-    .select('id, room_code, status, max_players, total_rounds, created_at')
-    .single();
+  const { room, error } = await createRoomWithRetry(service, {
+    game_id: game.id,
+    host_user_id: auth.user.id,
+    max_players: parsed.data.maxPlayers,
+    total_rounds: parsed.data.totalRounds,
+    is_private: parsed.data.isPrivate,
+    status: 'waiting'
+  });
 
-  if (error) return errorResponse(request, 'Failed to create room', 500, 'DB_ERROR');
+  if (error || !room) return errorResponse(request, 'Failed to allocate unique room', 500, 'DB_ERROR');
 
   await service.from('room_players').insert({
     room_id: room.id,
@@ -78,5 +64,13 @@ export async function POST(request) {
     is_ready: true
   });
 
-  return jsonResponse(request, { room, game }, { status: 201 });
+  return jsonResponse(
+    request,
+    {
+      room,
+      game,
+      invitePath: `/multiplayer?code=${room.room_code}`
+    },
+    { status: 201 }
+  );
 }

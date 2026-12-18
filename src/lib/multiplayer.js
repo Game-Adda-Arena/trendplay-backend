@@ -1,0 +1,142 @@
+import { randomBytes } from 'crypto';
+import { recordVerifiedResultStats } from './stats.js';
+
+const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+export function generateRoomCode() {
+  const bytes = randomBytes(6);
+  let code = '';
+  for (let i = 0; i < 6; i++) code += ALPHABET[bytes[i] % ALPHABET.length];
+  return code;
+}
+
+const MP_WORD_BANK = ['ARENA', 'CROWN', 'BLAST', 'DRIFT', 'FLAME', 'GHOST', 'KARMA', 'NEXUS', 'PULSE', 'RALLY', 'SABER', 'VALOR'];
+const MP_EMOJI_BANK = [
+  { emojis: '🦁👑🌅', answer: 'The Lion King', options: ['The Lion King', 'Madagascar', 'Jungle Book', 'Tarzan'] },
+  { emojis: '🚢🧊💔', answer: 'Titanic', options: ['Cast Away', 'Titanic', 'Life of Pi', 'Dunkirk'] },
+  { emojis: '3️⃣🎓🤪', answer: '3 Idiots', options: ['Chhichhore', '3 Idiots', 'Taare Zameen Par', 'Munna Bhai'] },
+  { emojis: '🕷️🧑🏙️', answer: 'Spider-Man', options: ['Batman', 'Spider-Man', 'Ant-Man', 'Iron Man'] }
+];
+const MP_FLAG_BANK = [
+  { stripes: ['#FF9933', '#FFFFFF', '#138808'], dir: 'h', answer: 'India', options: ['India', 'Ireland', 'Italy', 'Hungary'] },
+  { stripes: ['#0055A4', '#FFFFFF', '#EF4135'], dir: 'v', answer: 'France', options: ['France', 'Netherlands', 'Belgium', 'Romania'] },
+  { stripes: ['#000000', '#DD0000', '#FFCE00'], dir: 'h', answer: 'Germany', options: ['Germany', 'Belgium', 'Spain', 'Austria'] },
+  { stripes: ['#169B62', '#FFFFFF', '#FF883E'], dir: 'v', answer: 'Ireland', options: ['Italy', 'Ireland', 'Nigeria', 'Mexico'] }
+];
+
+function randomItem(arr) {
+  return arr[randomBytes(2).readUInt16BE(0) % arr.length];
+}
+
+/**
+ * Generates server-authoritative prompt (safe for clients) and solution (server-only)
+ * for a multiplayer round.
+ */
+export function buildRoundChallenge(gameSlug, roundNumber = 1) {
+  if (gameSlug === 'shabd-guess') {
+    const answer = randomItem(MP_WORD_BANK);
+    return {
+      prompt: { type: 'word', length: 5, roundNumber, hint: 'Crack the 5-letter word before your rival.' },
+      solution: { answer }
+    };
+  }
+  if (gameSlug === 'lock-code') {
+    const b = randomBytes(4);
+    const answer = Array.from(b, (v) => String(v % 10)).join('');
+    return {
+      prompt: { type: 'lock-code', length: 4, roundNumber, hint: 'First player to crack the 4-digit PIN wins the round.' },
+      solution: { answer }
+    };
+  }
+  if (gameSlug === 'emoji-film') {
+    const pick = randomItem(MP_EMOJI_BANK);
+    return {
+      prompt: { type: 'choice', emojis: pick.emojis, options: pick.options, roundNumber },
+      solution: { answer: pick.answer }
+    };
+  }
+  if (gameSlug === 'flag-guess') {
+    const pick = randomItem(MP_FLAG_BANK);
+    return {
+      prompt: { type: 'flag', stripes: pick.stripes, dir: pick.dir, options: pick.options, roundNumber },
+      solution: { answer: pick.answer }
+    };
+  }
+  if (gameSlug === 'reaction-speed') {
+    const delayMs = 1400 + (randomBytes(2).readUInt16BE(0) % 2200);
+    return {
+      prompt: { type: 'reaction', delayMs, roundNumber },
+      solution: { minValidMs: 80 }
+    };
+  }
+  throw new Error(`Unsupported multiplayer game: ${gameSlug}`);
+}
+
+/**
+ * Inserts a multiplayer_rooms row with bounded retry on unique room_code collisions (23505).
+ */
+export async function createRoomWithRetry(service, payload, maxAttempts = 5) {
+  for (let i = 0; i < maxAttempts; i++) {
+    const roomCode = generateRoomCode();
+    const { data, error } = await service
+      .from('multiplayer_rooms')
+      .insert({ ...payload, room_code: roomCode })
+      .select('id, room_code, status, max_players, total_rounds, current_round, is_private, created_at')
+      .single();
+
+    if (!error) return { room: data, error: null };
+    if (error.code !== '23505') return { room: null, error };
+  }
+  return { room: null, error: new Error('Unable to allocate unique room code') };
+}
+
+/**
+ * Marks a room finished, writes authoritative match_results standings, and records player stats.
+ */
+export async function finalizeRoomMatch(service, room) {
+  const { data: players } = await service
+    .from('room_players')
+    .select('user_id, display_name, score')
+    .eq('room_id', room.id)
+    .order('score', { ascending: false });
+
+  const standings = (players || []).map((p, idx) => ({
+    rank: idx + 1,
+    userId: p.user_id,
+    displayName: p.display_name,
+    score: p.score
+  }));
+  const winner = standings[0] || null;
+
+  await service
+    .from('multiplayer_rooms')
+    .update({ status: 'finished', ended_at: new Date().toISOString(), last_activity_at: new Date().toISOString() })
+    .eq('id', room.id);
+
+  const { data: matchResult } = await service
+    .from('match_results')
+    .upsert(
+      {
+        room_id: room.id,
+        game_id: room.game_id,
+        winner_user_id: winner?.userId || null,
+        standings
+      },
+      { onConflict: 'room_id' }
+    )
+    .select('id, winner_user_id, standings, completed_at')
+    .single();
+
+  for (const s of standings) {
+    await recordVerifiedResultStats(service, {
+      userId: s.userId,
+      gameId: room.game_id,
+      mode: 'multiplayer',
+      won: winner ? s.userId === winner.userId && s.score > 0 : false,
+      score: s.score,
+      durationMs: null
+    });
+  }
+
+  return matchResult;
+}

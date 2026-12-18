@@ -21,45 +21,47 @@ export async function POST(request, { params }) {
   if (!isServiceRoleConfigured()) return errorResponse(request, 'Service not configured', 503, 'DB_UNCONFIGURED');
 
   const service = getServiceClient();
-  const { data: room } = await service
-    .from('multiplayer_rooms')
-    .select('id, room_code, game_id, status, max_players, expires_at')
-    .eq('room_code', parsedCode.data)
-    .maybeSingle();
-
-  if (!room) return errorResponse(request, 'Room not found', 404, 'ROOM_NOT_FOUND');
-  if (new Date(room.expires_at).getTime() < Date.now()) {
-    return errorResponse(request, 'Room expired', 410, 'ROOM_EXPIRED');
-  }
-  if (room.status !== 'waiting' && room.status !== 'active') {
-    return errorResponse(request, 'Room is no longer joinable', 409, 'ROOM_CLOSED');
-  }
-
-  const { data: players } = await service
-    .from('room_players')
-    .select('user_id')
-    .eq('room_id', room.id);
-
-  const alreadyMember = (players || []).some((p) => p.user_id === auth.user.id);
-  if (!alreadyMember && (players || []).length >= room.max_players) {
-    return errorResponse(request, 'Room is full', 409, 'ROOM_FULL');
-  }
-
   const { data: profile } = await service
     .from('profiles')
     .select('display_name')
     .eq('id', auth.user.id)
     .maybeSingle();
 
-  await service.from('room_players').upsert(
-    {
-      room_id: room.id,
-      user_id: auth.user.id,
-      display_name: profile?.display_name || 'Player',
-      last_seen_at: new Date().toISOString()
-    },
-    { onConflict: 'room_id,user_id' }
-  );
+  // Atomic row-locked join prevents concurrent over-capacity race conditions
+  const { data: rpcRows, error: rpcErr } = await service.rpc('join_multiplayer_room_atomic', {
+    p_room_code: parsedCode.data,
+    p_user_id: auth.user.id,
+    p_display_name: profile?.display_name || 'Player'
+  });
 
-  return jsonResponse(request, { room, joined: true });
+  if (rpcErr) {
+    return errorResponse(request, 'Atomic room join unavailable (apply migration 005)', 500, 'DB_ERROR');
+  }
+
+  const result = Array.isArray(rpcRows) ? rpcRows[0] : rpcRows;
+  if (!result?.ok) {
+    const statusMap = {
+      ROOM_NOT_FOUND: 404,
+      ROOM_EXPIRED: 410,
+      ROOM_CLOSED: 409,
+      ROOM_FULL: 409
+    };
+    return errorResponse(
+      request,
+      result?.error_code || 'Cannot join room',
+      statusMap[result?.error_code] || 400,
+      result?.error_code || 'JOIN_FAILED'
+    );
+  }
+
+  return jsonResponse(request, {
+    joined: true,
+    room: {
+      id: result.room_id,
+      room_code: result.room_code,
+      status: result.room_status,
+      max_players: result.max_players,
+      current_players: result.current_players
+    }
+  });
 }

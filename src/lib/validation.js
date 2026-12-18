@@ -12,7 +12,10 @@ export const profileUpdateSchema = z.object({
 
 export const dailyAttemptSchema = z.object({
   sessionId: z.string().uuid().optional(),
-  guess: z.string().trim().min(1).max(120)
+  guess: z.union([
+    z.string().trim().min(1).max(120),
+    z.array(z.union([z.string().trim().min(1).max(40), z.number()])).min(1).max(16)
+  ])
 });
 
 export const resultSubmitSchema = z.object({
@@ -28,7 +31,28 @@ export const resultSubmitSchema = z.object({
 export const createRoomSchema = z.object({
   gameSlug: slugSchema,
   maxPlayers: z.number().int().min(2).max(8).default(4),
-  totalRounds: z.number().int().min(1).max(10).default(3)
+  totalRounds: z.number().int().min(1).max(10).default(3),
+  isPrivate: z.boolean().default(true)
+});
+
+export const roomSettingsPatchSchema = z.object({
+  gameSlug: slugSchema.optional(),
+  maxPlayers: z.number().int().min(2).max(8).optional(),
+  totalRounds: z.number().int().min(1).max(10).optional()
+});
+
+export const readyToggleSchema = z.object({
+  isReady: z.boolean()
+});
+
+export const kickPlayerSchema = z.object({
+  targetUserId: z.string().uuid()
+});
+
+export const matchmakingEnterSchema = z.object({
+  gameSlug: slugSchema,
+  maxPlayers: z.number().int().min(2).max(4).default(2),
+  totalRounds: z.number().int().min(1).max(5).default(3)
 });
 
 export const moveSchema = z.object({

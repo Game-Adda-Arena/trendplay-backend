@@ -1,6 +1,8 @@
 import { getServiceClient, isServiceRoleConfigured } from '@/lib/supabase';
 import { requireUser } from '@/lib/auth';
 import { roomCodeSchema, moveSchema } from '@/lib/validation';
+import { evaluateMultiplayerMove } from '@/lib/game-validators';
+import { buildRoundChallenge, finalizeRoomMatch } from '@/lib/multiplayer';
 import { jsonResponse, errorResponse, optionsResponse } from '@/lib/http';
 import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
 
@@ -33,7 +35,7 @@ export async function POST(request, { params }) {
   const service = getServiceClient();
   const { data: room } = await service
     .from('multiplayer_rooms')
-    .select('id, status')
+    .select('id, game_id, room_code, status, current_round, total_rounds, games(slug)')
     .eq('room_code', parsedCode.data)
     .maybeSingle();
 
@@ -43,7 +45,7 @@ export async function POST(request, { params }) {
 
   const { data: membership } = await service
     .from('room_players')
-    .select('user_id')
+    .select('user_id, score')
     .eq('room_id', room.id)
     .eq('user_id', auth.user.id)
     .maybeSingle();
@@ -52,16 +54,27 @@ export async function POST(request, { params }) {
     return errorResponse(request, 'You are not a member of this room', 403, 'NOT_ROOM_MEMBER');
   }
 
+  if (parsedMove.data.roundNumber !== room.current_round) {
+    return errorResponse(request, 'Round has already moved on', 409, 'STALE_ROUND');
+  }
+
   const { data: round } = await service
     .from('game_rounds')
-    .select('id, active_turn_user_id')
+    .select('id, active_turn_user_id, solution_payload, ended_at')
     .eq('room_id', room.id)
     .eq('round_number', parsedMove.data.roundNumber)
     .maybeSingle();
 
-  if (!round) return errorResponse(request, 'Round not found', 404, 'ROUND_NOT_FOUND');
+  if (!round || round.ended_at) return errorResponse(request, 'Round is closed', 409, 'ROUND_CLOSED');
   if (round.active_turn_user_id && round.active_turn_user_id !== auth.user.id) {
     return errorResponse(request, 'Not your turn', 403, 'OUT_OF_TURN');
+  }
+
+  let outcome;
+  try {
+    outcome = evaluateMultiplayerMove(room.games.slug, parsedMove.data.move, round.solution_payload);
+  } catch (err) {
+    return errorResponse(request, err.message, 400, 'INVALID_MOVE');
   }
 
   const { data: inserted, error } = await service
@@ -72,10 +85,10 @@ export async function POST(request, { params }) {
       user_id: auth.user.id,
       seq_number: parsedMove.data.seqNumber,
       move_payload: parsedMove.data.move,
-      is_valid: true,
-      score_delta: 0
+      is_valid: outcome.isValid,
+      score_delta: outcome.scoreDelta
     })
-    .select('id, seq_number, created_at')
+    .select('id, seq_number, score_delta, created_at')
     .single();
 
   if (error) {
@@ -83,5 +96,70 @@ export async function POST(request, { params }) {
     return errorResponse(request, 'Could not record move', 500, 'DB_ERROR');
   }
 
-  return jsonResponse(request, { move: inserted }, { status: 201 });
+  // Update player's authoritative score on server
+  await service
+    .from('room_players')
+    .update({
+      score: membership.score + outcome.scoreDelta,
+      last_seen_at: new Date().toISOString()
+    })
+    .eq('room_id', room.id)
+    .eq('user_id', auth.user.id);
+
+  await service.from('multiplayer_rooms').update({ last_activity_at: new Date().toISOString() }).eq('id', room.id);
+
+  let nextRound = null;
+  let matchResult = null;
+  let advance = outcome.roundWon;
+
+  // For reaction-speed rounds, advance once every player in the room has submitted a valid tap
+  if (!advance && room.games.slug === 'reaction-speed') {
+    const [{ count: totalPlayers }, { data: roundMoves }] = await Promise.all([
+      service.from('room_players').select('user_id', { count: 'exact', head: true }).eq('room_id', room.id),
+      service.from('game_moves').select('user_id').eq('round_id', round.id)
+    ]);
+    const uniqueSubmitters = new Set((roundMoves || []).map((m) => m.user_id)).size;
+    if (uniqueSubmitters >= (totalPlayers || 2)) advance = true;
+  }
+
+  if (advance) {
+    await service.from('game_rounds').update({ ended_at: new Date().toISOString() }).eq('id', round.id);
+
+    if (room.current_round >= room.total_rounds) {
+      matchResult = await finalizeRoomMatch(service, room);
+    } else {
+      const nextNum = room.current_round + 1;
+      const challenge = buildRoundChallenge(room.games.slug, nextNum);
+      await service.from('multiplayer_rooms').update({ current_round: nextNum }).eq('id', room.id);
+      const { data: nr } = await service
+        .from('game_rounds')
+        .upsert(
+          {
+            room_id: room.id,
+            round_number: nextNum,
+            prompt_payload: challenge.prompt,
+            solution_payload: challenge.solution
+          },
+          { onConflict: 'room_id,round_number' }
+        )
+        .select('id, round_number, prompt_payload, started_at')
+        .single();
+      nextRound = nr;
+    }
+  }
+
+  return jsonResponse(
+    request,
+    {
+      move: inserted,
+      evaluation: outcome.evaluation,
+      scoreDelta: outcome.scoreDelta,
+      roundWon: outcome.roundWon,
+      roundAdvanced: advance,
+      nextRound,
+      matchFinished: Boolean(matchResult),
+      matchResult
+    },
+    { status: 201 }
+  );
 }

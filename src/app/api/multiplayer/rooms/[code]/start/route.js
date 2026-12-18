@@ -1,6 +1,7 @@
 import { getServiceClient, isServiceRoleConfigured } from '@/lib/supabase';
 import { requireUser } from '@/lib/auth';
 import { roomCodeSchema } from '@/lib/validation';
+import { buildRoundChallenge } from '@/lib/multiplayer';
 import { jsonResponse, errorResponse, optionsResponse } from '@/lib/http';
 import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
 
@@ -9,8 +10,8 @@ export async function OPTIONS(request) {
 }
 
 /**
- * Transitions a multiplayer room from 'waiting' -> 'active' and initializes Round 1.
- * Strictly restricted to the room host.
+ * Transitions a multiplayer room from 'waiting' -> 'active' and initializes Round 1
+ * with a server-authoritative prompt & hidden solution.
  */
 export async function POST(request, { params }) {
   const rl = checkRateLimit(`room-start:${getClientIp(request)}`, { limit: 20, windowMs: 60000 });
@@ -27,7 +28,7 @@ export async function POST(request, { params }) {
   const service = getServiceClient();
   const { data: room } = await service
     .from('multiplayer_rooms')
-    .select('id, room_code, host_user_id, status, total_rounds')
+    .select('id, room_code, host_user_id, status, total_rounds, games(slug)')
     .eq('room_code', parsedCode.data)
     .maybeSingle();
 
@@ -39,21 +40,29 @@ export async function POST(request, { params }) {
     return errorResponse(request, `Room is already ${room.status}`, 409, 'INVALID_TRANSITION');
   }
 
-  const { count: playerCount } = await service
+  const { data: players } = await service
     .from('room_players')
-    .select('user_id', { count: 'exact', head: true })
+    .select('user_id, is_ready, is_host')
     .eq('room_id', room.id);
 
-  if ((playerCount || 0) < 2) {
+  if ((players || []).length < 2) {
     return errorResponse(request, 'Need at least 2 players to start the match', 409, 'NOT_ENOUGH_PLAYERS');
   }
+
+  const unready = (players || []).filter((p) => !p.is_host && !p.is_ready);
+  if (unready.length > 0) {
+    return errorResponse(request, 'All players must mark Ready before starting', 409, 'PLAYERS_NOT_READY');
+  }
+
+  const challenge = buildRoundChallenge(room.games.slug, 1);
 
   const { data: updatedRoom, error: updateErr } = await service
     .from('multiplayer_rooms')
     .update({
       status: 'active',
       current_round: 1,
-      started_at: new Date().toISOString()
+      started_at: new Date().toISOString(),
+      last_activity_at: new Date().toISOString()
     })
     .eq('id', room.id)
     .eq('status', 'waiting')
@@ -68,13 +77,13 @@ export async function POST(request, { params }) {
       {
         room_id: room.id,
         round_number: 1,
-        active_turn_user_id: room.host_user_id,
-        prompt_payload: { status: 'started' },
-        solution_payload: {}
+        active_turn_user_id: null, // simultaneous race / buzzer round
+        prompt_payload: challenge.prompt,
+        solution_payload: challenge.solution
       },
       { onConflict: 'room_id,round_number' }
     )
-    .select('id, round_number, active_turn_user_id, started_at')
+    .select('id, round_number, prompt_payload, started_at')
     .single();
 
   if (roundErr) return errorResponse(request, 'Failed to initialize round 1', 500, 'DB_ERROR');

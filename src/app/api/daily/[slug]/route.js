@@ -1,4 +1,5 @@
-import { getAnonClient, isSupabaseConfigured } from '@/lib/supabase';
+import { getAnonClient, getServiceClient, isSupabaseConfigured, isServiceRoleConfigured } from '@/lib/supabase';
+import { extractBearerToken, requireUser } from '@/lib/auth';
 import { getIstDateString } from '@/lib/ist';
 import { slugSchema } from '@/lib/validation';
 import { jsonResponse, errorResponse, optionsResponse } from '@/lib/http';
@@ -36,9 +37,63 @@ export async function GET(request, { params }) {
     return errorResponse(request, 'No published daily puzzle for today (IST)', 404, 'NO_DAILY_PUZZLE');
   }
 
-  return jsonResponse(request, {
-    puzzleDate: istDate,
-    timezone: 'Asia/Kolkata',
-    puzzle
-  }, { cacheControl: 'public, s-maxage=60, stale-while-revalidate=120' });
+  // Optional authenticated session resume (NEVER exposes secret answer until completed)
+  let sessionState = null;
+  const hasAuth = Boolean(extractBearerToken(request));
+  if (hasAuth && isServiceRoleConfigured()) {
+    const auth = await requireUser(request);
+    if (!auth.error) {
+      const service = getServiceClient();
+      const { data: session } = await service
+        .from('game_sessions')
+        .select('id, attempts_used, is_completed, state_payload, started_at, completed_at')
+        .eq('user_id', auth.user.id)
+        .eq('daily_puzzle_id', puzzle.puzzle_id)
+        .eq('mode', 'daily')
+        .maybeSingle();
+
+      if (session) {
+        const [attemptsRes, resultRes, secretRes] = await Promise.all([
+          service
+            .from('puzzle_attempts')
+            .select('attempt_number, submission_payload, evaluation_payload, is_correct, created_at')
+            .eq('session_id', session.id)
+            .order('attempt_number', { ascending: true }),
+          service
+            .from('game_results')
+            .select('won, score, duration_ms')
+            .eq('session_id', session.id)
+            .maybeSingle(),
+          session.is_completed
+            ? service
+                .from('daily_puzzles')
+                .select('solution_payload')
+                .eq('id', puzzle.puzzle_id)
+                .maybeSingle()
+            : Promise.resolve({ data: null })
+        ]);
+
+        sessionState = {
+          sessionId: session.id,
+          attemptsUsed: session.attempts_used,
+          completed: session.is_completed,
+          won: resultRes.data?.won ?? false,
+          score: resultRes.data?.score ?? null,
+          answer: session.is_completed ? secretRes.data?.solution_payload?.answer ?? null : null,
+          attempts: attemptsRes.data || []
+        };
+      }
+    }
+  }
+
+  return jsonResponse(
+    request,
+    {
+      puzzleDate: istDate,
+      timezone: 'Asia/Kolkata',
+      puzzle,
+      ...(sessionState ? { session: sessionState } : {})
+    },
+    { cacheControl: hasAuth ? 'no-store' : 'public, s-maxage=60, stale-while-revalidate=120' }
+  );
 }

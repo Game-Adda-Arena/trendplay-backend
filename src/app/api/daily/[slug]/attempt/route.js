@@ -39,7 +39,6 @@ export async function POST(request, { params }) {
   const service = getServiceClient();
   const istDate = getIstDateString();
 
-  // Look up active game & today's secret puzzle server-side
   const { data: game } = await service
     .from('games')
     .select('id, slug, max_attempts')
@@ -51,7 +50,7 @@ export async function POST(request, { params }) {
 
   const { data: puzzle } = await service
     .from('daily_puzzles')
-    .select('id, max_attempts, solution_payload')
+    .select('id, max_attempts, public_payload, solution_payload')
     .eq('game_id', game.id)
     .eq('puzzle_date', istDate)
     .eq('is_published', true)
@@ -61,10 +60,10 @@ export async function POST(request, { params }) {
 
   const maxAttempts = puzzle.max_attempts || game.max_attempts || 6;
 
-  // Find or create today's daily session for this user
+  // Find or create today's daily session for this user (race-safe via idx_game_sessions_unique_daily)
   let { data: session } = await service
     .from('game_sessions')
-    .select('id, attempts_used, is_completed, started_at')
+    .select('id, attempts_used, is_completed, state_payload, started_at')
     .eq('user_id', auth.user.id)
     .eq('daily_puzzle_id', puzzle.id)
     .eq('mode', 'daily')
@@ -77,16 +76,17 @@ export async function POST(request, { params }) {
         user_id: auth.user.id,
         game_id: game.id,
         daily_puzzle_id: puzzle.id,
-        mode: 'daily'
+        mode: 'daily',
+        state_payload: {}
       })
-      .select('id, attempts_used, is_completed, started_at')
+      .select('id, attempts_used, is_completed, state_payload, started_at')
       .single();
 
     if (createErr) {
       if (createErr.code === '23505') {
         const { data: retry } = await service
           .from('game_sessions')
-          .select('id, attempts_used, is_completed, started_at')
+          .select('id, attempts_used, is_completed, state_payload, started_at')
           .eq('user_id', auth.user.id)
           .eq('daily_puzzle_id', puzzle.id)
           .eq('mode', 'daily')
@@ -106,21 +106,58 @@ export async function POST(request, { params }) {
     return errorResponse(request, 'Maximum attempts reached', 409, 'MAX_ATTEMPTS_REACHED');
   }
 
+  const state = session.state_payload || {};
   let evaluation;
   try {
-    evaluation = evaluateDailySubmission(game.slug, parsedBody.data.guess, puzzle.solution_payload);
+    evaluation = evaluateDailySubmission(game.slug, parsedBody.data.guess, puzzle.solution_payload, {
+      prevWord: state.lastWord || puzzle.public_payload?.start
+    });
   } catch (err) {
     return errorResponse(request, err.message, 400, 'INVALID_GUESS');
   }
 
-  const nextAttempt = session.attempts_used + 1;
-  const finished = evaluation.isCorrect || nextAttempt >= maxAttempts;
+  // Handle multi-group completion for Connections & step state for Word Ladder
+  const nextState = { ...state };
+  let nextAttemptsUsed = session.attempts_used;
+  let wonGame = evaluation.isCorrect;
+  let finished = false;
+
+  if (game.slug === 'connections') {
+    const solvedGroups = Array.isArray(state.solvedGroups) ? [...state.solvedGroups] : [];
+    if (evaluation.isCorrect) {
+      if (solvedGroups.includes(evaluation.groupName)) {
+        return errorResponse(request, 'Group already solved', 409, 'DUPLICATE_GROUP');
+      }
+      solvedGroups.push(evaluation.groupName);
+      nextState.solvedGroups = solvedGroups;
+      wonGame = solvedGroups.length >= 4;
+      finished = wonGame;
+    } else {
+      nextAttemptsUsed += 1;
+      finished = nextAttemptsUsed >= maxAttempts;
+    }
+  } else if (game.slug === 'word-ladder') {
+    nextState.lastWord = evaluation.word;
+    nextAttemptsUsed += 1;
+    finished = evaluation.isCorrect || nextAttemptsUsed >= maxAttempts;
+  } else {
+    nextAttemptsUsed += 1;
+    finished = evaluation.isCorrect || nextAttemptsUsed >= maxAttempts;
+  }
+
+  // Use total attempt rows sequence number for unique constraint safety
+  const { count: existingCount } = await service
+    .from('puzzle_attempts')
+    .select('id', { count: 'exact', head: true })
+    .eq('session_id', session.id);
+
+  const attemptNumber = (existingCount || 0) + 1;
 
   const { error: attemptErr } = await service.from('puzzle_attempts').insert({
     session_id: session.id,
     user_id: auth.user.id,
     daily_puzzle_id: puzzle.id,
-    attempt_number: nextAttempt,
+    attempt_number: attemptNumber,
     submission_payload: { guess: parsedBody.data.guess },
     evaluation_payload: evaluation,
     is_correct: evaluation.isCorrect
@@ -136,7 +173,8 @@ export async function POST(request, { params }) {
   await service
     .from('game_sessions')
     .update({
-      attempts_used: nextAttempt,
+      attempts_used: nextAttemptsUsed,
+      state_payload: nextState,
       is_completed: finished,
       completed_at: finished ? new Date().toISOString() : null
     })
@@ -148,12 +186,12 @@ export async function POST(request, { params }) {
   if (finished) {
     const durationMs = Math.max(0, Date.now() - new Date(session.started_at).getTime());
     finalScore = computeDailyScore({
-      won: evaluation.isCorrect,
-      attemptsUsed: nextAttempt,
+      won: wonGame,
+      attemptsUsed: nextAttemptsUsed,
       maxAttempts,
       durationMs
     });
-    revealedAnswer = puzzle.solution_payload.answer;
+    revealedAnswer = puzzle.solution_payload.answer ?? puzzle.solution_payload.groups ?? puzzle.solution_payload.solution ?? null;
 
     const { error: resErr } = await service.from('game_results').insert({
       session_id: session.id,
@@ -162,9 +200,9 @@ export async function POST(request, { params }) {
       daily_puzzle_id: puzzle.id,
       mode: 'daily',
       puzzle_date: istDate,
-      won: evaluation.isCorrect,
+      won: wonGame,
       score: finalScore,
-      attempts_used: nextAttempt,
+      attempts_used: Math.max(1, nextAttemptsUsed),
       duration_ms: durationMs,
       verified_server: true
     });
@@ -174,7 +212,7 @@ export async function POST(request, { params }) {
         userId: auth.user.id,
         gameId: game.id,
         mode: 'daily',
-        won: evaluation.isCorrect,
+        won: wonGame,
         score: finalScore,
         durationMs
       });
@@ -185,11 +223,11 @@ export async function POST(request, { params }) {
 
   return jsonResponse(request, {
     sessionId: session.id,
-    attemptNumber: nextAttempt,
-    attemptsRemaining: Math.max(0, maxAttempts - nextAttempt),
+    attemptNumber,
+    attemptsRemaining: Math.max(0, maxAttempts - nextAttemptsUsed),
     evaluation,
     completed: finished,
-    won: evaluation.isCorrect,
+    won: wonGame,
     score: finalScore,
     answer: revealedAnswer
   });
