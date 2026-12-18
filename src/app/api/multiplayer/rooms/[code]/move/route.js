@@ -72,7 +72,10 @@ export async function POST(request, { params }) {
 
   let outcome;
   try {
-    outcome = evaluateMultiplayerMove(room.games.slug, parsedMove.data.move, round.solution_payload);
+    outcome = evaluateMultiplayerMove(room.games.slug, parsedMove.data.move, round.solution_payload, {
+      serverNowMs: Date.now(),
+      flashAtMs: round.solution_payload?.flashAtMs ?? null
+    });
   } catch (err) {
     return errorResponse(request, err.message, 400, 'INVALID_MOVE');
   }

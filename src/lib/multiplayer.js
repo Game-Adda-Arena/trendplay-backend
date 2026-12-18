@@ -64,9 +64,10 @@ export function buildRoundChallenge(gameSlug, roundNumber = 1) {
   }
   if (gameSlug === 'reaction-speed') {
     const delayMs = 1400 + (randomBytes(2).readUInt16BE(0) % 2200);
+    const flashAtMs = Date.now() + delayMs;
     return {
       prompt: { type: 'reaction', delayMs, roundNumber },
-      solution: { minValidMs: 80 }
+      solution: { minValidMs: 80, delayMs, flashAtMs }
     };
   }
   throw new Error(`Unsupported multiplayer game: ${gameSlug}`);

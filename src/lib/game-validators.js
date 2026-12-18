@@ -1,3 +1,5 @@
+import { isValidDictionaryWord } from './word-dictionary.js';
+
 /**
  * Server-side deterministic evaluators for daily & competitive game logic.
  * Clients NEVER receive raw solution strings before completion.
@@ -194,6 +196,9 @@ export function evaluateWordLadderStep(prevWordRaw, nextWordRaw, targetWordRaw) 
   if (next.length !== target.length || !/^[A-Z]+$/.test(next)) {
     throw new Error(`Word must be exactly ${target.length} letters`);
   }
+  if (target.length === 4 && !isValidDictionaryWord(next)) {
+    throw new Error(`${next} is not a recognized dictionary word`);
+  }
   let diff = 0;
   for (let i = 0; i < target.length; i++) {
     if (prev[i] !== next[i]) diff += 1;
@@ -285,7 +290,7 @@ export const MULTIPLAYER_SUPPORTED_SLUGS = new Set([
   'reaction-speed'
 ]);
 
-export function evaluateMultiplayerMove(gameSlug, movePayload, roundSolution) {
+export function evaluateMultiplayerMove(gameSlug, movePayload, roundSolution, context = {}) {
   if (!MULTIPLAYER_SUPPORTED_SLUGS.has(gameSlug)) {
     throw new Error(`Game ${gameSlug} does not support live multiplayer`);
   }
@@ -311,15 +316,33 @@ export function evaluateMultiplayerMove(gameSlug, movePayload, roundSolution) {
   }
 
   if (gameSlug === 'reaction-speed') {
-    const ms = Number(movePayload.reactionMs);
-    // Reject impossible super-human values (< 80 ms) or stale values (> 5000 ms)
-    if (!Number.isFinite(ms) || ms < 80 || ms > 5000) {
+    const claimedMs = Number(movePayload.reactionMs);
+    if (!Number.isFinite(claimedMs) || claimedMs < 80 || claimedMs > 5000) {
       throw new Error('Reaction time must be between 80 ms and 5000 ms');
     }
-    const scoreDelta = Math.max(50, Math.round(500 - Math.max(0, ms - 150) * 0.8));
+
+    // Server-anchored timing check prevents premature taps & fabricated fast scores.
+    // Browser RTT adds ~20–250 ms; we allow reasonable network grace while blocking blatant spoofing.
+    const serverNow = context.serverNowMs ?? Date.now();
+    const flashAtMs = context.flashAtMs ?? null;
+    let verifiedMs = Math.round(claimedMs);
+
+    if (flashAtMs !== null) {
+      const serverElapsed = serverNow - flashAtMs;
+      if (serverElapsed < -150) {
+        throw new Error('Premature tap detected before Game Lime flash');
+      }
+      // If a client reports a time vastly lower than server arrival elapsed time, clamp upward
+      const floorMs = Math.max(80, Math.round(serverElapsed - 600));
+      if (verifiedMs < floorMs) {
+        verifiedMs = Math.min(5000, floorMs);
+      }
+    }
+
+    const scoreDelta = Math.max(50, Math.round(500 - Math.max(0, verifiedMs - 150) * 0.8));
     return {
       isValid: true,
-      evaluation: { reactionMs: Math.round(ms) },
+      evaluation: { reactionMs: verifiedMs, serverAnchored: flashAtMs !== null },
       scoreDelta,
       roundWon: false
     };

@@ -85,20 +85,22 @@ export async function POST(request) {
     .eq('user_id', auth.user.id)
     .eq('status', 'queued');
 
-  // Look for compatible waiting opponents
+  // Atomically claim compatible waiting opponents via FOR UPDATE SKIP LOCKED RPC (migration 006)
   const needed = parsed.data.maxPlayers - 1;
-  const { data: waiting } = await service
-    .from('matchmaking_queue')
-    .select('id, user_id')
-    .eq('game_id', game.id)
-    .eq('max_players', parsed.data.maxPlayers)
-    .eq('total_rounds', parsed.data.totalRounds)
-    .eq('status', 'queued')
-    .neq('user_id', auth.user.id)
-    .order('joined_at', { ascending: true })
-    .limit(needed);
+  const { data: claimed, error: claimErr } = await service.rpc('claim_matchmaking_opponents', {
+    p_user_id: auth.user.id,
+    p_game_id: game.id,
+    p_max_players: parsed.data.maxPlayers,
+    p_total_rounds: parsed.data.totalRounds
+  });
 
-  if ((waiting || []).length >= needed) {
+  if (claimErr) {
+    return errorResponse(request, 'Matchmaking lock RPC unavailable (apply migration 006)', 503, 'DB_ERROR');
+  }
+
+  const waiting = (claimed || []).map((row) => ({ id: row.queue_id, user_id: row.opponent_user_id }));
+
+  if (waiting.length >= needed) {
     const matchedIds = waiting.map((w) => w.user_id);
     const allUserIds = [auth.user.id, ...matchedIds];
 
@@ -119,7 +121,14 @@ export async function POST(request) {
       started_at: new Date().toISOString()
     });
 
-    if (roomErr || !room) return errorResponse(request, 'Failed to initialize matched room', 500, 'DB_ERROR');
+    if (roomErr || !room) {
+      // Roll back claimed rows so opponents return to the queue safely
+      await service
+        .from('matchmaking_queue')
+        .update({ status: 'queued', matched_room_id: null })
+        .in('id', waiting.map((w) => w.id));
+      return errorResponse(request, 'Failed to initialize matched room', 500, 'DB_ERROR');
+    }
 
     await service.from('room_players').insert(
       allUserIds.map((uid, idx) => ({
@@ -139,10 +148,10 @@ export async function POST(request) {
       solution_payload: challenge.solution
     });
 
-    // Atomically mark waiting queue rows as matched
+    // Attach matched_room_id onto the already-claimed rows
     await service
       .from('matchmaking_queue')
-      .update({ status: 'matched', matched_room_id: room.id })
+      .update({ matched_room_id: room.id })
       .in('id', waiting.map((w) => w.id));
 
     await service.from('matchmaking_queue').insert({

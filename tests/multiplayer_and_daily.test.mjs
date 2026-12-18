@@ -61,6 +61,23 @@ test('Sudoku Mini and Word Ladder evaluators enforce strict game rules', () => {
   assert.equal(evaluateWordLadderStep('COLD', 'CORD', 'WARM').isCorrect, false);
   assert.equal(evaluateWordLadderStep('WARD', 'WARM', 'WARM').isCorrect, true);
   assert.throws(() => evaluateWordLadderStep('COLD', 'WARM', 'WARM'));
+  assert.throws(() => evaluateWordLadderStep('COLD', 'CXLD', 'WARM'));
+});
+
+test('Reaction Speed server-anchored timing rejects premature taps and clamps spoofed claims', () => {
+  const flashAtMs = 10000;
+  // Premature tap 500ms before flash
+  assert.throws(() =>
+    evaluateMultiplayerMove('reaction-speed', { reactionMs: 200 }, {}, { flashAtMs, serverNowMs: 9500 })
+  );
+  // Client claims 90ms when server received tap 2000ms after flash -> clamped upward to 1400ms
+  const spoof = evaluateMultiplayerMove('reaction-speed', { reactionMs: 90 }, {}, { flashAtMs, serverNowMs: 12000 });
+  assert.equal(spoof.evaluation.reactionMs, 1400);
+  assert.equal(spoof.evaluation.serverAnchored, true);
+  assert.ok(spoof.scoreDelta < 200);
+  // Fair tap within latency grace keeps genuine time
+  const fair = evaluateMultiplayerMove('reaction-speed', { reactionMs: 220 }, {}, { flashAtMs, serverNowMs: 10350 });
+  assert.equal(fair.evaluation.reactionMs, 220);
 });
 
 test('evaluateMultiplayerMove validates moves, awards server scores, and blocks spoofed taps', () => {
