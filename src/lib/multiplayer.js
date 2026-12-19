@@ -132,10 +132,12 @@ export async function finalizeRoomMatch(service, room) {
     await recordVerifiedResultStats(service, {
       userId: s.userId,
       gameId: room.game_id,
+      gameSlug: room.games?.slug || null,
       mode: 'multiplayer',
       won: winner ? s.userId === winner.userId && s.score > 0 : false,
       score: s.score,
-      durationMs: null
+      durationMs: null,
+      verifiedServer: true
     });
   }
 

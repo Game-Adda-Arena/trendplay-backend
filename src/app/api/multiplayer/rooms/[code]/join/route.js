@@ -44,6 +44,7 @@ export async function POST(request, { params }) {
       ROOM_NOT_FOUND: 404,
       ROOM_EXPIRED: 410,
       ROOM_CLOSED: 409,
+      MATCH_ALREADY_STARTED: 409,
       ROOM_FULL: 409
     };
     return errorResponse(

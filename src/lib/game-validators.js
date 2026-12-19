@@ -149,7 +149,7 @@ export function evaluateConnectionsGroup(guessRaw, solutionPayload) {
       return {
         isCorrect: true,
         groupName: group.name,
-        color: group.color || '#C5F36A',
+        color: group.color || '#FF2EA6',
         items: normalized
       };
     }

@@ -1,12 +1,12 @@
 export const metadata = {
-  title: 'GAMEADDA ARENA API',
-  description: 'Server-side API service for GAMEADDA ARENA.'
+  title: 'TRENDPLAY API',
+  description: 'Server-side API service for TRENDPLAY.'
 };
 
 export default function RootLayout({ children }) {
   return (
     <html lang="en">
-      <body style={{ background: '#080909', color: '#F2F0E9', fontFamily: 'system-ui, sans-serif', margin: 0, padding: '2rem' }}>
+      <body style={{ background: '#07060B', color: '#F6F3EE', fontFamily: 'system-ui, sans-serif', margin: 0, padding: '2rem' }}>
         {children}
       </body>
     </html>

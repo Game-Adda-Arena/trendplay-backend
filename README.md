@@ -1,4 +1,4 @@
-# GAMEADDA ARENA — Backend (`gameadda-backend`)
+# TRENDPLAY — Backend (`gameadda-backend`)
 
 Standalone Next.js App Router API service deployed independently to Vercel (`bom1` Mumbai region).
 

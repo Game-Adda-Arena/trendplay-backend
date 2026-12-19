@@ -211,10 +211,12 @@ export async function POST(request, { params }) {
       await recordVerifiedResultStats(service, {
         userId: auth.user.id,
         gameId: game.id,
+        gameSlug: game.slug,
         mode: 'daily',
         won: wonGame,
         score: finalScore,
-        durationMs
+        durationMs,
+        verifiedServer: true
       });
     } else {
       logEvent('warn', 'daily_result_conflict', { userId: auth.user.id, game: game.slug, code: resErr.code });

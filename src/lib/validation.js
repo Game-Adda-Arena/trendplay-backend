@@ -89,3 +89,51 @@ export const adminSettingPatchSchema = z.object({
   key: z.string().regex(/^[a-z0-9_.-]{3,64}$/),
   value: z.any()
 });
+
+export const adminContentCreateSchema = z.object({
+  gameSlug: slugSchema,
+  contentType: z.string().trim().min(2).max(40),
+  externalId: z.string().trim().max(100).optional(),
+  title: z.string().trim().min(1).max(160),
+  publicData: z.record(z.any()).default({}),
+  secretData: z.record(z.any()).default({}),
+  isActive: z.boolean().default(true)
+});
+
+export const adminContentPatchSchema = z.object({
+  id: z.string().uuid(),
+  title: z.string().trim().min(1).max(160).optional(),
+  is_active: z.boolean().optional(),
+  public_data: z.record(z.any()).optional(),
+  secret_data: z.record(z.any()).optional()
+});
+
+export const adminAchievementCreateSchema = z.object({
+  code: z.string().trim().regex(/^[a-z0-9_]{3,40}$/),
+  title: z.string().trim().min(2).max(80),
+  description: z.string().trim().min(4).max(240),
+  iconKey: z.string().trim().min(2).max(32).default('trophy'),
+  points: z.number().int().min(0).max(5000).default(50),
+  gameSlug: slugSchema.optional(),
+  isActive: z.boolean().default(true)
+});
+
+export const adminAchievementPatchSchema = z.object({
+  id: z.string().uuid(),
+  title: z.string().trim().min(2).max(80).optional(),
+  description: z.string().trim().min(4).max(240).optional(),
+  points: z.number().int().min(0).max(5000).optional(),
+  is_active: z.boolean().optional()
+});
+
+export const adminLeaderboardPatchSchema = z.object({
+  id: z.string().uuid(),
+  verified_server: z.boolean()
+});
+
+export const adminRoomCancelSchema = z.object({
+  id: z.string().uuid(),
+  reason: z.string().trim().min(3).max(240).optional()
+});
+
+export const uuidIdSchema = z.string().uuid();

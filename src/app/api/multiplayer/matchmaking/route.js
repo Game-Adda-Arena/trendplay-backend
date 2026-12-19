@@ -1,7 +1,7 @@
 import { getServiceClient, isServiceRoleConfigured } from '@/lib/supabase';
 import { requireUser } from '@/lib/auth';
 import { matchmakingEnterSchema } from '@/lib/validation';
-import { createRoomWithRetry, buildRoundChallenge } from '@/lib/multiplayer';
+import { buildRoundChallenge } from '@/lib/multiplayer';
 import { jsonResponse, errorResponse, optionsResponse } from '@/lib/http';
 import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
 
@@ -60,13 +60,6 @@ export async function POST(request) {
 
   const service = getServiceClient();
 
-  // Clear expired queue entries best-effort
-  await service
-    .from('matchmaking_queue')
-    .update({ status: 'expired' })
-    .eq('status', 'queued')
-    .lt('expires_at', new Date().toISOString());
-
   const { data: game } = await service
     .from('games')
     .select('id, slug, title, supports_multiplayer')
@@ -78,109 +71,60 @@ export async function POST(request) {
     return errorResponse(request, 'Game does not support Live Players matchmaking', 400, 'MULTIPLAYER_UNSUPPORTED');
   }
 
-  // Cancel any prior active queue entry for this user before re-queuing
-  await service
-    .from('matchmaking_queue')
-    .update({ status: 'cancelled' })
-    .eq('user_id', auth.user.id)
-    .eq('status', 'queued');
+  // Generate Round 1 challenge server-side; enter_matchmaking_atomic creates the room,
+  // inserts players, creates Round 1, and updates matched_room_id in one ACID transaction.
+  const challenge = buildRoundChallenge(game.slug, 1);
 
-  // Atomically claim compatible waiting opponents via FOR UPDATE SKIP LOCKED RPC (migration 006)
-  const needed = parsed.data.maxPlayers - 1;
-  const { data: claimed, error: claimErr } = await service.rpc('claim_matchmaking_opponents', {
+  const { data: rpcRows, error: mmErr } = await service.rpc('enter_matchmaking_atomic', {
     p_user_id: auth.user.id,
     p_game_id: game.id,
     p_max_players: parsed.data.maxPlayers,
-    p_total_rounds: parsed.data.totalRounds
+    p_total_rounds: parsed.data.totalRounds,
+    p_prompt_payload: challenge.prompt,
+    p_solution_payload: challenge.solution
   });
 
-  if (claimErr) {
-    return errorResponse(request, 'Matchmaking lock RPC unavailable (apply migration 006)', 503, 'DB_ERROR');
+  if (mmErr) {
+    return errorResponse(request, 'Atomic matchmaking unavailable (apply migration 007)', 503, 'DB_ERROR');
   }
 
-  const waiting = (claimed || []).map((row) => ({ id: row.queue_id, user_id: row.opponent_user_id }));
+  const mmResult = Array.isArray(rpcRows) ? rpcRows[0] : rpcRows;
+  if (!mmResult) {
+    return errorResponse(request, 'Could not enter matchmaking queue', 500, 'DB_ERROR');
+  }
 
-  if (waiting.length >= needed) {
-    const matchedIds = waiting.map((w) => w.user_id);
-    const allUserIds = [auth.user.id, ...matchedIds];
+  if (mmResult.matched) {
+    const { data: room } = await service
+      .from('multiplayer_rooms')
+      .select('id, room_code, game_id, host_user_id, status, max_players, current_round, total_rounds, is_private, started_at')
+      .eq('id', mmResult.room_id)
+      .maybeSingle();
 
-    const { data: profiles } = await service
-      .from('profiles')
-      .select('id, display_name')
-      .in('id', allUserIds);
-    const nameMap = Object.fromEntries((profiles || []).map((p) => [p.id, p.display_name]));
-
-    const { room, error: roomErr } = await createRoomWithRetry(service, {
-      game_id: game.id,
-      host_user_id: auth.user.id,
-      max_players: parsed.data.maxPlayers,
-      total_rounds: parsed.data.totalRounds,
-      is_private: false,
-      status: 'active',
-      current_round: 1,
-      started_at: new Date().toISOString()
-    });
-
-    if (roomErr || !room) {
-      // Roll back claimed rows so opponents return to the queue safely
-      await service
-        .from('matchmaking_queue')
-        .update({ status: 'queued', matched_room_id: null })
-        .in('id', waiting.map((w) => w.id));
-      return errorResponse(request, 'Failed to initialize matched room', 500, 'DB_ERROR');
-    }
-
-    await service.from('room_players').insert(
-      allUserIds.map((uid, idx) => ({
-        room_id: room.id,
-        user_id: uid,
-        display_name: nameMap[uid] || 'Player',
-        is_host: idx === 0,
-        is_ready: true
-      }))
+    return jsonResponse(
+      request,
+      {
+        matched: true,
+        status: 'matched',
+        roomCode: mmResult.room_code,
+        room: room || { id: mmResult.room_id, room_code: mmResult.room_code, status: 'active' }
+      },
+      { status: 201 }
     );
-
-    const challenge = buildRoundChallenge(game.slug, 1);
-    await service.from('game_rounds').insert({
-      room_id: room.id,
-      round_number: 1,
-      prompt_payload: challenge.prompt,
-      solution_payload: challenge.solution
-    });
-
-    // Attach matched_room_id onto the already-claimed rows
-    await service
-      .from('matchmaking_queue')
-      .update({ matched_room_id: room.id })
-      .in('id', waiting.map((w) => w.id));
-
-    await service.from('matchmaking_queue').insert({
-      user_id: auth.user.id,
-      game_id: game.id,
-      max_players: parsed.data.maxPlayers,
-      total_rounds: parsed.data.totalRounds,
-      status: 'matched',
-      matched_room_id: room.id
-    });
-
-    return jsonResponse(request, { matched: true, status: 'matched', roomCode: room.room_code, room }, { status: 201 });
   }
 
-  // No compatible opponent yet — place user into queue
-  const { data: queued, error: qErr } = await service
-    .from('matchmaking_queue')
-    .insert({
-      user_id: auth.user.id,
-      game_id: game.id,
-      max_players: parsed.data.maxPlayers,
-      total_rounds: parsed.data.totalRounds,
-      status: 'queued'
-    })
-    .select('id, status, expires_at')
-    .single();
-
-  if (qErr) return errorResponse(request, 'Could not enter matchmaking queue', 500, 'DB_ERROR');
-  return jsonResponse(request, { matched: false, status: 'queued', entry: queued }, { status: 201 });
+  return jsonResponse(
+    request,
+    {
+      matched: false,
+      status: 'queued',
+      entry: {
+        id: mmResult.queue_id,
+        status: mmResult.queue_status || 'queued',
+        expires_at: mmResult.expires_at
+      }
+    },
+    { status: 201 }
+  );
 }
 
 export async function DELETE(request) {
