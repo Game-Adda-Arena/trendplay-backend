@@ -4,6 +4,7 @@ import { getIstDateString } from '@/lib/ist';
 import { slugSchema } from '@/lib/validation';
 import { jsonResponse, errorResponse, optionsResponse } from '@/lib/http';
 import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
+import { DAILY_GAME_SLUGS, ensureDailyPuzzleForDate } from '@/lib/daily-bank';
 
 export const dynamic = 'force-dynamic';
 
@@ -32,7 +33,21 @@ export async function GET(request, { params }) {
   });
 
   if (error) return errorResponse(request, 'Failed to fetch daily puzzle', 500, 'DB_ERROR');
-  const puzzle = Array.isArray(data) ? data[0] : data;
+  let puzzle = Array.isArray(data) ? data[0] : data;
+
+  if (!puzzle && isServiceRoleConfigured() && DAILY_GAME_SLUGS.includes(parsed.data)) {
+    const ensured = await ensureDailyPuzzleForDate(getServiceClient(), parsed.data, istDate);
+    if (ensured.status === 'created' || ensured.status === 'already_exists') {
+      const retry = await client.rpc('get_public_daily_puzzle', {
+        p_game_slug: parsed.data,
+        p_puzzle_date: istDate
+      });
+      if (!retry.error) {
+        puzzle = Array.isArray(retry.data) ? retry.data[0] : retry.data;
+      }
+    }
+  }
+
   if (!puzzle) {
     return errorResponse(request, 'No published daily puzzle for today (IST)', 404, 'NO_DAILY_PUZZLE');
   }
