@@ -1,10 +1,10 @@
 import { isSupabaseConfigured, isServiceRoleConfigured } from '@/lib/supabase';
-import { isEmailConfigured, getEmailLogoUrl } from '@/lib/email';
+import { isEmailConfigured } from '@/lib/email';
 
 export const dynamic = 'force-dynamic';
 
 export default function HomePage() {
-  const logoUrl = getEmailLogoUrl();
+  const logoUrl = '/brand/trendplay-logo.png';
   const coreConnected = isSupabaseConfigured() && isServiceRoleConfigured();
   const servicesReady = isEmailConfigured();
   const allUp = coreConnected && servicesReady;
