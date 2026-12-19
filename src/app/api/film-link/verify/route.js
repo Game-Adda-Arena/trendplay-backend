@@ -53,8 +53,8 @@ export async function POST(request) {
         return errorResponse(request, 'Failed to verify credits on TMDB', 502);
       }
       const [jsonA, jsonB] = await Promise.all([resA.json(), resB.json()]);
-      const inA = (jsonA.cast || []).some((c) => c.id === actorId);
-      const inB = (jsonB.cast || []).some((c) => c.id === actorId);
+      const inA = (jsonA.cast || []).some((c) => c.id === actorId) || (jsonA.crew || []).some((c) => c.id === actorId);
+      const inB = (jsonB.cast || []).some((c) => c.id === actorId) || (jsonB.crew || []).some((c) => c.id === actorId);
       if (!inA || !inB) {
         return jsonResponse(request, { verified: false, reason: `${actor.name || 'Actor'} does not bridge both films` }, { status: 400 });
       }

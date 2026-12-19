@@ -41,10 +41,28 @@ export async function PATCH(request) {
   if (!parsed.success) return errorResponse(request, parsed.error.issues[0]?.message || 'Invalid profile update', 400);
 
   const client = getAnonClient(auth.token);
+  if (parsed.data.username) {
+    const { data: existingUser } = await client
+      .from('profiles')
+      .select('id')
+      .eq('username', parsed.data.username)
+      .neq('id', auth.user.id)
+      .maybeSingle();
+    if (existingUser) {
+      return errorResponse(request, 'Username already taken — please choose another', 409, 'USERNAME_TAKEN');
+    }
+  }
+
+  const upsertPayload = {
+    id: auth.user.id,
+    display_name: parsed.data.display_name || auth.user.user_metadata?.full_name || 'Arena Player',
+    is_guest: Boolean(auth.user.is_anonymous),
+    ...parsed.data
+  };
+
   const { data, error } = await client
     .from('profiles')
-    .update(parsed.data)
-    .eq('id', auth.user.id)
+    .upsert(upsertPayload, { onConflict: 'id' })
     .select('id, username, display_name, avatar_url, country_code, is_guest, bio')
     .single();
 

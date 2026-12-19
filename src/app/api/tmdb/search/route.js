@@ -70,7 +70,10 @@ export async function GET(request) {
         character: c.character || '',
         profileUrl: c.profile_path ? `https://image.tmdb.org/t/p/w185${c.profile_path}` : null
       }));
-      const directors = (json.crew || []).filter((c) => c.job === 'Director').slice(0, 3).map((d) => d.name);
+      const directors = (json.crew || [])
+        .filter((c) => c.job === 'Director')
+        .slice(0, 3)
+        .map((d) => ({ id: d.id, name: d.name }));
       let movieDetails = null;
       try {
         const detailUrl = `https://api.themoviedb.org/3/movie/${movieId}${token.startsWith('eyJ') ? '' : `?api_key=${token}`}`;
@@ -102,16 +105,28 @@ export async function GET(request) {
     }
 
     if (type === 'person_credits') {
-      const credits = (json.cast || [])
-        .filter((m) => m.title && m.release_date)
-        .sort((a, b) => (b.popularity || 0) - (a.popularity || 0))
-        .slice(0, 12)
-        .map((m) => ({
-          id: m.id,
-          title: m.title,
-          year: m.release_date ? m.release_date.slice(0, 4) : '',
-          posterUrl: m.poster_path ? `https://image.tmdb.org/t/p/w342${m.poster_path}` : null
-        }));
+      const combined = [
+        ...(json.cast || []).map((m) => ({ ...m, role: m.character ? `Actor (${m.character})` : 'Actor' })),
+        ...(json.crew || []).filter((m) => m.job === 'Director').map((m) => ({ ...m, role: 'Director' }))
+      ];
+      const byId = new Map();
+      for (const m of combined) {
+        if (!m.id || !m.title || !m.release_date) continue;
+        if (!byId.has(m.id)) {
+          byId.set(m.id, {
+            id: m.id,
+            title: m.title,
+            year: m.release_date.slice(0, 4),
+            role: m.role,
+            popularity: m.popularity || 0,
+            posterUrl: m.poster_path ? `https://image.tmdb.org/t/p/w342${m.poster_path}` : null
+          });
+        }
+      }
+      const credits = Array.from(byId.values())
+        .sort((a, b) => b.popularity - a.popularity)
+        .slice(0, 16)
+        .map(({ popularity: _p, ...rest }) => rest);
       return jsonResponse(
         request,
         {
