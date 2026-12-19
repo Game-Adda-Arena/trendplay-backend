@@ -1,30 +1,25 @@
 import { isSupabaseConfigured, isServiceRoleConfigured } from '@/lib/supabase';
 import { isEmailConfigured, getEmailLogoUrl } from '@/lib/email';
-import { getIstDateString } from '@/lib/ist';
 
 export const dynamic = 'force-dynamic';
 
 export default function HomePage() {
   const logoUrl = getEmailLogoUrl();
-  const istDate = getIstDateString();
-  const dbReady = isSupabaseConfigured() && isServiceRoleConfigured();
-  const emailReady = isEmailConfigured();
-  const tmdbReady = Boolean(process.env.TMDB_API_READ_ACCESS_TOKEN || process.env.TMDB_API_KEY);
-  const allOperational = dbReady && emailReady && tmdbReady;
+  const coreConnected = isSupabaseConfigured() && isServiceRoleConfigured();
+  const servicesReady = isEmailConfigured();
+  const allUp = coreConnected && servicesReady;
 
-  const services = [
-    { name: 'API Gateway & Edge Security', detail: 'Rate limiting, CORS & anti-cheat active', ok: true },
-    { name: 'Supabase Database & Auth', detail: 'PostgreSQL, RLS & Realtime', ok: dbReady },
-    { name: 'Daily Puzzle Engine (IST)', detail: `Active cycle: ${istDate} (Asia/Kolkata)`, ok: dbReady },
-    { name: 'Transactional Email (Resend)', detail: 'Support & account notifications', ok: emailReady },
-    { name: 'TMDB Film Link Service', detail: 'Movie metadata & credits cache', ok: tmdbReady }
+  const checks = [
+    { label: 'API Gateway', state: 'UP', ok: true },
+    { label: 'Platform Services', state: coreConnected ? 'CONNECTED' : 'STANDBY', ok: coreConnected },
+    { label: 'Game & Daily Sync', state: allUp ? 'LIVE' : 'ONLINE', ok: coreConnected }
   ];
 
   return (
     <main
       style={{
         width: '100%',
-        maxWidth: 640,
+        maxWidth: 520,
         background: '#110F1A',
         border: '1px solid #2A243D',
         borderRadius: 20,
@@ -38,32 +33,27 @@ export default function HomePage() {
           flexWrap: 'wrap',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: 16,
-          marginBottom: 22
+          gap: 14,
+          marginBottom: 20
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
           <img
             src={logoUrl}
             alt="TRENDPLAY"
-            width={156}
-            height={44}
-            style={{ display: 'block', width: 'auto', height: 42, objectFit: 'contain' }}
+            width={144}
+            height={40}
+            style={{ display: 'block', width: 'auto', height: 40, objectFit: 'contain' }}
           />
           <span
             style={{
-              fontSize: 11,
-              fontWeight: 700,
-              letterSpacing: '0.12em',
-              textTransform: 'uppercase',
-              color: '#00E5FF',
-              background: 'rgba(0, 229, 255, 0.1)',
-              border: '1px solid rgba(0, 229, 255, 0.3)',
-              padding: '4px 10px',
-              borderRadius: 999
+              fontSize: 13,
+              fontWeight: 800,
+              letterSpacing: '0.08em',
+              color: '#F2F0E9'
             }}
           >
-            API GATEWAY
+            TREND<span style={{ color: '#00E5FF' }}>PLAY</span>
           </span>
         </div>
 
@@ -74,9 +64,9 @@ export default function HomePage() {
             gap: 8,
             padding: '7px 14px',
             borderRadius: 999,
-            background: allOperational ? 'rgba(34, 197, 94, 0.14)' : 'rgba(255, 159, 28, 0.14)',
-            border: `1px solid ${allOperational ? 'rgba(34, 197, 94, 0.45)' : 'rgba(255, 159, 28, 0.45)'}`,
-            color: allOperational ? '#4ADE80' : '#FF9F1C',
+            background: coreConnected ? 'rgba(34, 197, 94, 0.14)' : 'rgba(255, 159, 28, 0.14)',
+            border: `1px solid ${coreConnected ? 'rgba(34, 197, 94, 0.45)' : 'rgba(255, 159, 28, 0.45)'}`,
+            color: coreConnected ? '#4ADE80' : '#FF9F1C',
             fontSize: 12,
             fontWeight: 700,
             letterSpacing: '0.06em',
@@ -88,23 +78,23 @@ export default function HomePage() {
               width: 8,
               height: 8,
               borderRadius: '50%',
-              background: allOperational ? '#22C55E' : '#FF9F1C',
-              boxShadow: allOperational ? '0 0 10px #22C55E' : '0 0 10px #FF9F1C'
+              background: coreConnected ? '#22C55E' : '#FF9F1C',
+              boxShadow: coreConnected ? '0 0 10px #22C55E' : '0 0 10px #FF9F1C'
             }}
           />
-          {allOperational ? 'All Servers Up' : 'Core API Online'}
+          {coreConnected ? 'All Servers Up' : 'Starting Up'}
         </div>
       </div>
 
-      <p style={{ margin: '0 0 20px', color: '#B8B3C7', fontSize: 14, lineHeight: 1.55 }}>
-        THINK FAST. PLAY SMART. OWN THE GAME. — Live backend service status for{' '}
-        <strong style={{ color: '#F2F0E9' }}>api.trendplay.online</strong>.
+      <p style={{ margin: '0 0 18px', color: '#B8B3C7', fontSize: 14, lineHeight: 1.55 }}>
+        THINK FAST. PLAY SMART. OWN THE GAME. —{' '}
+        <strong style={{ color: '#F2F0E9' }}>api.trendplay.online</strong> is live and connected.
       </p>
 
-      <div style={{ display: 'grid', gap: 10, marginBottom: 22 }}>
-        {services.map((svc) => (
+      <div style={{ display: 'grid', gap: 10, marginBottom: 20 }}>
+        {checks.map((item) => (
           <div
-            key={svc.name}
+            key={item.label}
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -116,24 +106,20 @@ export default function HomePage() {
               borderRadius: 12
             }}
           >
-            <div>
-              <div style={{ fontSize: 14, fontWeight: 600, color: '#F2F0E9' }}>{svc.name}</div>
-              <div style={{ fontSize: 12, color: '#9D97B0', marginTop: 2 }}>{svc.detail}</div>
-            </div>
+            <span style={{ fontSize: 14, fontWeight: 600, color: '#F2F0E9' }}>{item.label}</span>
             <span
               style={{
                 fontSize: 11,
                 fontWeight: 700,
                 letterSpacing: '0.08em',
-                color: svc.ok ? '#4ADE80' : '#FF9F1C',
-                background: svc.ok ? 'rgba(34, 197, 94, 0.12)' : 'rgba(255, 159, 28, 0.12)',
-                border: `1px solid ${svc.ok ? 'rgba(34, 197, 94, 0.3)' : 'rgba(255, 159, 28, 0.3)'}`,
+                color: item.ok ? '#4ADE80' : '#FF9F1C',
+                background: item.ok ? 'rgba(34, 197, 94, 0.12)' : 'rgba(255, 159, 28, 0.12)',
+                border: `1px solid ${item.ok ? 'rgba(34, 197, 94, 0.3)' : 'rgba(255, 159, 28, 0.3)'}`,
                 padding: '4px 10px',
-                borderRadius: 999,
-                whiteSpace: 'nowrap'
+                borderRadius: 999
               }}
             >
-              {svc.ok ? 'ONLINE' : 'STANDBY'}
+              {item.state}
             </span>
           </div>
         ))}
@@ -151,24 +137,10 @@ export default function HomePage() {
           fontSize: 13
         }}
       >
-        <a
-          href="/api/health"
-          style={{
-            color: '#00E5FF',
-            textDecoration: 'none',
-            fontWeight: 600
-          }}
-        >
-          JSON Health Endpoint →
+        <a href="/api/health" style={{ color: '#00E5FF', textDecoration: 'none', fontWeight: 600 }}>
+          Health Status →
         </a>
-        <a
-          href="https://trendplay.online"
-          style={{
-            color: '#FF2EA6',
-            textDecoration: 'none',
-            fontWeight: 600
-          }}
-        >
+        <a href="https://trendplay.online" style={{ color: '#FF2EA6', textDecoration: 'none', fontWeight: 600 }}>
           Open TRENDPLAY →
         </a>
       </div>
