@@ -3,6 +3,7 @@ import { extractBearerToken, requireUser } from '@/lib/auth';
 import { getIstDateString } from '@/lib/ist';
 import { slugSchema, dailyAttemptSchema } from '@/lib/validation';
 import { evaluateDailySubmission, computeDailyScore } from '@/lib/game-validators';
+import { validateWordWithFallback } from '@/lib/word-fallback';
 import { recordVerifiedResultStats } from '@/lib/stats';
 import { jsonResponse, errorResponse, optionsResponse } from '@/lib/http';
 import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
@@ -63,6 +64,10 @@ export async function POST(request, { params }) {
   if (!puzzle) return errorResponse(request, 'No daily puzzle published for today', 404, 'NO_DAILY_PUZZLE');
 
   const maxAttempts = puzzle.max_attempts || game.max_attempts || 6;
+
+  if ((game.slug === 'shabd-guess' || game.slug === 'word-ladder') && typeof parsedBody.data.guess === 'string') {
+    await validateWordWithFallback(parsedBody.data.guess);
+  }
 
   // Guest-first server evaluation when no cloud session token is present
   if (!auth?.user) {
