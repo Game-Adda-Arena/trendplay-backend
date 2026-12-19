@@ -1,13 +1,21 @@
 import crypto from 'node:crypto';
 import { FOUR_LETTER_WORDS } from './word-dictionary.js';
 import { isValidEquation, SHABD_MAX_ATTEMPTS } from './game-validators.js';
+import {
+  expandShabdBank,
+  expandLockCodeBank,
+  expandNumberWordleBank,
+  expandSudokuBank,
+  expandWordLadderBank,
+  expandCycleBank
+} from './daily-bank-extra.js';
 
 const EPOCH_DATE = '2026-12-01';
 
 export const DAILY_BANK = {
   'shabd-guess': [
-    { public_payload: { wordLength: 5, hint: 'A glowing celestial body or a winning streak' }, solution_payload: { answer: 'FLAME' }, max_attempts: SHABD_MAX_ATTEMPTS },
-    { public_payload: { wordLength: 5, hint: 'Fast, crisp, and razor-sharp' }, solution_payload: { answer: 'SPARK' }, max_attempts: SHABD_MAX_ATTEMPTS },
+    { public_payload: { wordLength: 5, hint: 'Bright fire or burning passion' }, solution_payload: { answer: 'FLAME' }, max_attempts: SHABD_MAX_ATTEMPTS },
+    { public_payload: { wordLength: 5, hint: 'A tiny bright flash of fire or electricity' }, solution_payload: { answer: 'SPARK' }, max_attempts: SHABD_MAX_ATTEMPTS },
     { public_payload: { wordLength: 5, hint: 'The highest point of a mountain or wave' }, solution_payload: { answer: 'CREST' }, max_attempts: SHABD_MAX_ATTEMPTS },
     { public_payload: { wordLength: 5, hint: 'A sudden burst of light in the dark' }, solution_payload: { answer: 'FLASH' }, max_attempts: SHABD_MAX_ATTEMPTS },
     { public_payload: { wordLength: 5, hint: 'A secret path or hidden clue' }, solution_payload: { answer: 'TRAIL' }, max_attempts: SHABD_MAX_ATTEMPTS },
@@ -100,7 +108,7 @@ export const DAILY_BANK = {
     { public_payload: { digits: 4, hint: 'Starts with an odd prime; ends with an even digit' }, solution_payload: { answer: '5196' }, max_attempts: 8 },
     { public_payload: { digits: 4, hint: 'All four digits are distinct' }, solution_payload: { answer: '8305' }, max_attempts: 8 },
     { public_payload: { digits: 4, hint: 'Middle two digits are consecutive' }, solution_payload: { answer: '2671' }, max_attempts: 8 },
-    { public_payload: { digits: 4, hint: 'Distinct digits ascending and descending' }, solution_payload: { answer: '9418' }, max_attempts: 8 }
+    { public_payload: { digits: 4, hint: 'All four digits are distinct; ends with an even digit' }, solution_payload: { answer: '9418' }, max_attempts: 8 }
   ],
   'sudoku-mini': [
     {
@@ -350,6 +358,16 @@ export const DAILY_BANK = {
 };
 
 export const DAILY_GAME_SLUGS = Object.keys(DAILY_BANK);
+
+// Expand every daily bank to at least 60 valid entries so daily puzzles do not repeat within days
+DAILY_BANK['shabd-guess'] = expandShabdBank(DAILY_BANK['shabd-guess'], 60);
+DAILY_BANK['lock-code'] = expandLockCodeBank(DAILY_BANK['lock-code'], 60);
+DAILY_BANK['number-wordle'] = expandNumberWordleBank(DAILY_BANK['number-wordle'], 60);
+DAILY_BANK['sudoku-mini'] = expandSudokuBank(DAILY_BANK['sudoku-mini'], countSudokuSolutions, 60);
+DAILY_BANK['word-ladder'] = expandWordLadderBank(DAILY_BANK['word-ladder'], computeWordLadderBfsPar, 60);
+for (const slug of ['connections', 'emoji-film', 'dialogue-guess', 'song-guess', 'flag-guess', 'country-guess']) {
+  DAILY_BANK[slug] = expandCycleBank(DAILY_BANK[slug], 60);
+}
 
 export function getIstDateOffset(istDateStr, offsetDays = 0) {
   const [y, m, d] = String(istDateStr).split('-').map(Number);
