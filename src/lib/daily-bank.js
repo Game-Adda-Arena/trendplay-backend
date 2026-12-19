@@ -1,18 +1,18 @@
 import crypto from 'node:crypto';
 import { FOUR_LETTER_WORDS } from './word-dictionary.js';
-import { isValidEquation } from './game-validators.js';
+import { isValidEquation, SHABD_MAX_ATTEMPTS } from './game-validators.js';
 
 const EPOCH_DATE = '2026-12-01';
 
 export const DAILY_BANK = {
   'shabd-guess': [
-    { public_payload: { wordLength: 5, hint: 'A glowing celestial body or a winning streak' }, solution_payload: { answer: 'FLAME' }, max_attempts: 6 },
-    { public_payload: { wordLength: 5, hint: 'Fast, crisp, and razor-sharp' }, solution_payload: { answer: 'SPARK' }, max_attempts: 6 },
-    { public_payload: { wordLength: 5, hint: 'The highest point of a mountain or wave' }, solution_payload: { answer: 'CREST' }, max_attempts: 6 },
-    { public_payload: { wordLength: 5, hint: 'A sudden burst of light in the dark' }, solution_payload: { answer: 'FLASH' }, max_attempts: 6 },
-    { public_payload: { wordLength: 5, hint: 'A secret path or hidden clue' }, solution_payload: { answer: 'TRAIL' }, max_attempts: 6 },
-    { public_payload: { wordLength: 5, hint: 'Sound echoing through an arena' }, solution_payload: { answer: 'CHIME' }, max_attempts: 6 },
-    { public_payload: { wordLength: 5, hint: 'Bold courage under pressure' }, solution_payload: { answer: 'BRAVE' }, max_attempts: 6 }
+    { public_payload: { wordLength: 5, hint: 'A glowing celestial body or a winning streak' }, solution_payload: { answer: 'FLAME' }, max_attempts: SHABD_MAX_ATTEMPTS },
+    { public_payload: { wordLength: 5, hint: 'Fast, crisp, and razor-sharp' }, solution_payload: { answer: 'SPARK' }, max_attempts: SHABD_MAX_ATTEMPTS },
+    { public_payload: { wordLength: 5, hint: 'The highest point of a mountain or wave' }, solution_payload: { answer: 'CREST' }, max_attempts: SHABD_MAX_ATTEMPTS },
+    { public_payload: { wordLength: 5, hint: 'A sudden burst of light in the dark' }, solution_payload: { answer: 'FLASH' }, max_attempts: SHABD_MAX_ATTEMPTS },
+    { public_payload: { wordLength: 5, hint: 'A secret path or hidden clue' }, solution_payload: { answer: 'TRAIL' }, max_attempts: SHABD_MAX_ATTEMPTS },
+    { public_payload: { wordLength: 5, hint: 'Sound echoing through an arena' }, solution_payload: { answer: 'CHIME' }, max_attempts: SHABD_MAX_ATTEMPTS },
+    { public_payload: { wordLength: 5, hint: 'Bold courage under pressure' }, solution_payload: { answer: 'BRAVE' }, max_attempts: SHABD_MAX_ATTEMPTS }
   ],
   connections: [
     {

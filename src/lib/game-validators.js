@@ -1,4 +1,7 @@
 import { isValidDictionaryWord } from './word-dictionary.js';
+import { isValidFiveLetterWord } from './five-letter-dictionary.js';
+
+export const SHABD_MAX_ATTEMPTS = 5;
 
 /**
  * Server-side deterministic evaluators for daily & competitive game logic.
@@ -11,6 +14,9 @@ export function evaluateWordGuess(guessRaw, targetRaw) {
   const target = String(targetRaw || '').trim().toUpperCase();
   if (guess.length !== target.length || !/^[A-Z]+$/.test(guess)) {
     throw new Error(`Guess must be exactly ${target.length} letters`);
+  }
+  if (target.length === 5 && !isValidFiveLetterWord(guess)) {
+    throw new Error('Not in word list');
   }
 
   return {
