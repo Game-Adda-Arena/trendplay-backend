@@ -130,7 +130,7 @@ export function evaluateLockCode(guessRaw, secretRaw) {
       present += Math.min(gCounts[digit], sCounts[digit]);
     }
   }
-  return { exact, present, isCorrect: exact === 4 };
+  return { exact, present, marks: computeTileMarks(guess, secret), isCorrect: exact === 4 };
 }
 
 export function evaluateConnectionsGroup(guessRaw, solutionPayload) {

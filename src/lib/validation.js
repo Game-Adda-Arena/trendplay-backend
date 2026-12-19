@@ -15,7 +15,10 @@ export const dailyAttemptSchema = z.object({
   guess: z.union([
     z.string().trim().min(1).max(120),
     z.array(z.union([z.string().trim().min(1).max(40), z.number()])).min(1).max(16)
-  ])
+  ]),
+  guestAttemptsUsed: z.number().int().min(0).max(20).optional(),
+  guestPrevWord: z.string().trim().min(2).max(12).optional(),
+  guestSolvedGroups: z.number().int().min(0).max(4).optional()
 });
 
 export const resultSubmitSchema = z.object({

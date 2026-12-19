@@ -1,5 +1,5 @@
 import { getServiceClient, isServiceRoleConfigured } from '@/lib/supabase';
-import { requireUser } from '@/lib/auth';
+import { extractBearerToken, requireUser } from '@/lib/auth';
 import { getIstDateString } from '@/lib/ist';
 import { slugSchema, dailyAttemptSchema } from '@/lib/validation';
 import { evaluateDailySubmission, computeDailyScore } from '@/lib/game-validators';
@@ -20,8 +20,12 @@ export async function POST(request, { params }) {
   const parsedSlug = slugSchema.safeParse(slug);
   if (!parsedSlug.success) return errorResponse(request, 'Invalid game slug', 400);
 
-  const auth = await requireUser(request);
-  if (auth.error) return errorResponse(request, auth.error, auth.status, 'UNAUTHORIZED');
+  const hasToken = Boolean(extractBearerToken(request));
+  let auth = null;
+  if (hasToken) {
+    auth = await requireUser(request);
+    if (auth.error) return errorResponse(request, auth.error, auth.status, 'UNAUTHORIZED');
+  }
   if (!isServiceRoleConfigured()) return errorResponse(request, 'Service not configured', 503, 'DB_UNCONFIGURED');
 
   let body;
@@ -59,6 +63,56 @@ export async function POST(request, { params }) {
   if (!puzzle) return errorResponse(request, 'No daily puzzle published for today', 404, 'NO_DAILY_PUZZLE');
 
   const maxAttempts = puzzle.max_attempts || game.max_attempts || 6;
+
+  // Guest-first server evaluation when no cloud session token is present
+  if (!auth?.user) {
+    let evaluation;
+    try {
+      evaluation = evaluateDailySubmission(game.slug, parsedBody.data.guess, puzzle.solution_payload, {
+        prevWord: parsedBody.data.guestPrevWord || puzzle.public_payload?.start
+      });
+    } catch (err) {
+      return errorResponse(request, err.message, 400, 'INVALID_GUESS');
+    }
+
+    const prevAttempts = parsedBody.data.guestAttemptsUsed ?? 0;
+    const prevSolvedGroups = parsedBody.data.guestSolvedGroups ?? 0;
+    let nextAttemptsUsed = prevAttempts;
+    let wonGame = Boolean(evaluation.isCorrect);
+    let finished = false;
+
+    if (game.slug === 'connections') {
+      if (evaluation.isCorrect) {
+        const solvedCount = prevSolvedGroups + 1;
+        wonGame = solvedCount >= 4;
+        finished = wonGame;
+      } else {
+        nextAttemptsUsed += 1;
+        finished = nextAttemptsUsed >= maxAttempts;
+      }
+    } else {
+      nextAttemptsUsed += 1;
+      finished = Boolean(evaluation.isCorrect) || nextAttemptsUsed >= maxAttempts;
+    }
+
+    const score = finished
+      ? computeDailyScore({ won: wonGame, attemptsUsed: nextAttemptsUsed, maxAttempts })
+      : 0;
+
+    return jsonResponse(request, {
+      mode: 'guest_daily',
+      sessionId: null,
+      evaluation,
+      attemptNumber: nextAttemptsUsed,
+      attemptsUsed: nextAttemptsUsed,
+      attemptsRemaining: Math.max(0, maxAttempts - nextAttemptsUsed),
+      maxAttempts,
+      completed: finished,
+      won: wonGame,
+      score,
+      answer: finished ? (puzzle.solution_payload?.answer || puzzle.solution_payload?.solution || null) : undefined
+    });
+  }
 
   // Find or create today's daily session for this user (race-safe via idx_game_sessions_unique_daily)
   let { data: session } = await service
