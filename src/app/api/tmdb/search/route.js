@@ -64,16 +64,35 @@ export async function GET(request) {
     const json = await res.json();
 
     if (type === 'credits') {
-      const cast = (json.cast || []).slice(0, 8).map((c) => ({
+      const cast = (json.cast || []).slice(0, 10).map((c) => ({
         id: c.id,
         name: c.name,
-        character: c.character || ''
+        character: c.character || '',
+        profileUrl: c.profile_path ? `https://image.tmdb.org/t/p/w185${c.profile_path}` : null
       }));
       const directors = (json.crew || []).filter((c) => c.job === 'Director').slice(0, 3).map((d) => d.name);
+      let movieDetails = null;
+      try {
+        const detailUrl = `https://api.themoviedb.org/3/movie/${movieId}${token.startsWith('eyJ') ? '' : `?api_key=${token}`}`;
+        const dRes = await fetch(detailUrl, { headers, next: { revalidate: 3600 } });
+        if (dRes.ok) {
+          const dJson = await dRes.json();
+          movieDetails = {
+            id: dJson.id,
+            title: dJson.title,
+            year: dJson.release_date ? dJson.release_date.slice(0, 4) : '',
+            overview: dJson.overview ? String(dJson.overview).slice(0, 140) : '',
+            posterUrl: dJson.poster_path ? `https://image.tmdb.org/t/p/w342${dJson.poster_path}` : null
+          };
+        }
+      } catch {
+        // optional details
+      }
       return jsonResponse(
         request,
         {
           movieId: Number(movieId),
+          movie: movieDetails,
           cast,
           directors,
           attribution: 'This product uses the TMDB API but is not endorsed or certified by TMDB.'

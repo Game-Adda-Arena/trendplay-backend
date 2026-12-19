@@ -2,6 +2,7 @@ import { getServiceClient, isServiceRoleConfigured } from '@/lib/supabase';
 import { requireUser } from '@/lib/auth';
 import { roomCodeSchema, moveSchema } from '@/lib/validation';
 import { evaluateMultiplayerMove } from '@/lib/game-validators';
+import { isValidFiveLetterWord } from '@/lib/five-letter-dictionary';
 import { buildRoundChallenge, finalizeRoomMatch } from '@/lib/multiplayer';
 import { jsonResponse, errorResponse, optionsResponse } from '@/lib/http';
 import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
@@ -60,7 +61,7 @@ export async function POST(request, { params }) {
 
   const { data: round } = await service
     .from('game_rounds')
-    .select('id, active_turn_user_id, solution_payload, ended_at')
+    .select('id, active_turn_user_id, prompt_payload, solution_payload, ended_at')
     .eq('room_id', room.id)
     .eq('round_number', parsedMove.data.roundNumber)
     .maybeSingle();
@@ -68,6 +69,42 @@ export async function POST(request, { params }) {
   if (!round || round.ended_at) return errorResponse(request, 'Round is closed', 409, 'ROUND_CLOSED');
   if (round.active_turn_user_id && round.active_turn_user_id !== auth.user.id) {
     return errorResponse(request, 'Not your turn', 403, 'OUT_OF_TURN');
+  }
+
+  const prompt = round.prompt_payload || {};
+  if (parsedMove.data.move?.action === 'set_secret') {
+    if (!prompt.setterId || prompt.setterId !== auth.user.id) {
+      return errorResponse(request, 'Only the round setter can set the secret', 403, 'SETTER_ONLY');
+    }
+    if (prompt.secretReady) {
+      return errorResponse(request, 'Secret is already locked for this round', 409, 'SECRET_ALREADY_SET');
+    }
+    const rawSecret = String(parsedMove.data.move.secret || '').trim().toUpperCase();
+    if (room.games.slug === 'shabd-guess') {
+      if (!/^[A-Z]{5}$/.test(rawSecret) || !isValidFiveLetterWord(rawSecret)) {
+        return errorResponse(request, 'Choose a valid 5-letter word from the dictionary', 400, 'INVALID_SECRET');
+      }
+    } else if (room.games.slug === 'lock-code') {
+      if (!/^\d{4}$/.test(rawSecret)) {
+        return errorResponse(request, 'Choose a 4-digit PIN (0-9)', 400, 'INVALID_SECRET');
+      }
+    }
+    const updatedPrompt = { ...prompt, secretReady: true, hint: 'Secret locked! Guesser, make your move.' };
+    await service
+      .from('game_rounds')
+      .update({ prompt_payload: updatedPrompt, solution_payload: { answer: rawSecret } })
+      .eq('id', round.id);
+    await service.from('multiplayer_rooms').update({ last_activity_at: new Date().toISOString() }).eq('id', room.id);
+    return jsonResponse(request, { secretSet: true, roundPrompt: updatedPrompt }, { status: 200 });
+  }
+
+  if (prompt.setterId) {
+    if (!prompt.secretReady) {
+      return errorResponse(request, 'Waiting for setter to choose the secret first', 409, 'WAITING_FOR_SECRET');
+    }
+    if (prompt.setterId === auth.user.id) {
+      return errorResponse(request, 'You set the secret this round — opponent is guessing', 403, 'SETTER_CANNOT_GUESS');
+    }
   }
 
   let outcome;
@@ -132,7 +169,12 @@ export async function POST(request, { params }) {
       matchResult = await finalizeRoomMatch(service, room);
     } else {
       const nextNum = room.current_round + 1;
-      const challenge = buildRoundChallenge(room.games.slug, nextNum);
+      const { data: orderedPlayers } = await service
+        .from('room_players')
+        .select('user_id')
+        .eq('room_id', room.id)
+        .order('joined_at', { ascending: true });
+      const challenge = buildRoundChallenge(room.games.slug, nextNum, (orderedPlayers || []).map((p) => p.user_id));
       await service.from('multiplayer_rooms').update({ current_round: nextNum }).eq('id', room.id);
       const { data: nr } = await service
         .from('game_rounds')

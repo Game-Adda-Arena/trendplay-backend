@@ -42,8 +42,9 @@ export async function POST(request, { params }) {
 
   const { data: players } = await service
     .from('room_players')
-    .select('user_id, is_ready, is_host')
-    .eq('room_id', room.id);
+    .select('user_id, is_ready, is_host, joined_at')
+    .eq('room_id', room.id)
+    .order('joined_at', { ascending: true });
 
   if ((players || []).length < 2) {
     return errorResponse(request, 'Need at least 2 players to start the match', 409, 'NOT_ENOUGH_PLAYERS');
@@ -54,7 +55,8 @@ export async function POST(request, { params }) {
     return errorResponse(request, 'All players must mark Ready before starting', 409, 'PLAYERS_NOT_READY');
   }
 
-  const challenge = buildRoundChallenge(room.games.slug, 1);
+  const orderedIds = (players || []).map((p) => p.user_id);
+  const challenge = buildRoundChallenge(room.games.slug, 1, orderedIds);
 
   const { data: updatedRoom, error: updateErr } = await service
     .from('multiplayer_rooms')

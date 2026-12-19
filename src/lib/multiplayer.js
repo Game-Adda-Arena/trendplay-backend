@@ -32,19 +32,33 @@ function randomItem(arr) {
  * Generates server-authoritative prompt (safe for clients) and solution (server-only)
  * for a multiplayer round.
  */
-export function buildRoundChallenge(gameSlug, roundNumber = 1) {
+export function buildRoundChallenge(gameSlug, roundNumber = 1, playerIds = []) {
   if (gameSlug === 'shabd-guess') {
     const answer = randomItem(MP_WORD_BANK);
+    const setterId = playerIds.length >= 2 ? playerIds[(roundNumber - 1) % playerIds.length] : null;
     return {
-      prompt: { type: 'word', length: 5, roundNumber, hint: 'Crack the 5-letter word before your rival.' },
+      prompt: {
+        type: 'word',
+        length: 5,
+        roundNumber,
+        ...(setterId ? { setterId, secretReady: false } : {}),
+        hint: setterId ? 'Setter chooses a 5-letter word, then opponent guesses.' : 'Crack the 5-letter word before your rival.'
+      },
       solution: { answer }
     };
   }
   if (gameSlug === 'lock-code') {
     const b = randomBytes(4);
     const answer = Array.from(b, (v) => String(v % 10)).join('');
+    const setterId = playerIds.length >= 2 ? playerIds[(roundNumber - 1) % playerIds.length] : null;
     return {
-      prompt: { type: 'lock-code', length: 4, roundNumber, hint: 'First player to crack the 4-digit PIN wins the round.' },
+      prompt: {
+        type: 'lock-code',
+        length: 4,
+        roundNumber,
+        ...(setterId ? { setterId, secretReady: false } : {}),
+        hint: setterId ? 'Setter chooses a 4-digit PIN, then opponent cracks it.' : 'First player to crack the 4-digit PIN wins the round.'
+      },
       solution: { answer }
     };
   }
