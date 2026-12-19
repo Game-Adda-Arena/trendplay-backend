@@ -67,7 +67,8 @@ test('renderTrendPlayEmailHtml escapes HTML and sendTransactionalEmail fails saf
   });
   assert.equal(html.includes('<script>'), false);
   assert.equal(html.includes('&lt;script&gt;'), true);
-  assert.equal(html.includes('TRENDPLAY'), true);
+  assert.equal(html.includes('trendplay-logo.png'), true);
+  assert.equal(html.includes('alt="TRENDPLAY"'), true);
 
   const prev = process.env.RESEND_API_KEY;
   delete process.env.RESEND_API_KEY;

@@ -21,8 +21,17 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
+export function getEmailLogoUrl() {
+  const base = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').replace(/\/+$/, '');
+  if (base) {
+    return `${base}/storage/v1/object/public/game-assets/brand/trendplay-logo.png`;
+  }
+  return 'https://trendplay.online/brand/trendplay-logo.png';
+}
+
 export function renderTrendPlayEmailHtml({ heading, bodyLines, ctaLabel = null, ctaUrl = null }) {
   const safeHeading = escapeHtml(heading);
+  const logoUrl = escapeHtml(getEmailLogoUrl());
   const paragraphs = bodyLines.map((l) => `<p style="margin:0 0 12px;color:#E5E2DC;line-height:1.6;">${escapeHtml(l)}</p>`).join('');
   const ctaBlock =
     ctaLabel && ctaUrl
@@ -33,10 +42,14 @@ export function renderTrendPlayEmailHtml({ heading, bodyLines, ctaLabel = null, 
 <html>
   <body style="margin:0;padding:24px;background:#07060B;font-family:Inter,system-ui,-apple-system,sans-serif;color:#F2F0E9;">
     <div style="max-width:560px;margin:0 auto;background:#110F1A;border:1px solid #2A243D;border-radius:16px;padding:28px;">
-      <div style="font-size:20px;font-weight:800;letter-spacing:0.06em;margin-bottom:6px;">
-        TREND<span style="color:#00E5FF;">PLAY</span>
-      </div>
-      <div style="font-size:11px;color:#FF9F1C;letter-spacing:0.14em;text-transform:uppercase;margin-bottom:20px;">
+      <table role="presentation" style="width:100%;border-collapse:collapse;margin-bottom:18px;">
+        <tr>
+          <td style="vertical-align:middle;">
+            <img src="${logoUrl}" alt="TRENDPLAY" width="160" style="display:block;max-width:160px;height:auto;border:0;" />
+          </td>
+        </tr>
+      </table>
+      <div style="font-size:11px;color:#FF9F1C;letter-spacing:0.14em;text-transform:uppercase;margin-bottom:18px;">
         THINK FAST. PLAY SMART. OWN THE GAME.
       </div>
       <h1 style="font-size:20px;margin:0 0 14px;color:#F2F0E9;">${safeHeading}</h1>
