@@ -6,6 +6,7 @@ export const roomCodeSchema = z.string().trim().toUpperCase().regex(/^[A-Z0-9]{6
 export const profileUpdateSchema = z.object({
   display_name: z.string().trim().min(1).max(32).optional(),
   username: z.string().trim().toLowerCase().regex(/^[a-z0-9_]{3,24}$/).optional(),
+  avatar_url: z.string().trim().max(240).optional(),
   country_code: z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/).optional(),
   bio: z.string().trim().max(180).optional()
 });
