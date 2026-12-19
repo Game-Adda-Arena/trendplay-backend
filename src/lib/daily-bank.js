@@ -108,9 +108,9 @@ export const DAILY_BANK = {
         size: 4,
         given: [
           1, 0, 0, 4,
-          0, 4, 1, 0,
-          0, 1, 4, 0,
-          4, 0, 0, 1
+          0, 4, 0, 2,
+          2, 0, 4, 0,
+          0, 3, 0, 1
         ]
       },
       solution_payload: {
@@ -130,15 +130,11 @@ export const DAILY_BANK = {
           0, 2, 0, 1,
           1, 0, 2, 0,
           0, 3, 0, 2,
-          2, 0, 1, 0
+          2, 0, 0, 4
         ]
       },
       solution_payload: {
         solution: [
-          4, 2, 3, 1,
-          1, 4, 2, 3,
-          4, 3, 4, 2
-        ].length === 16 ? [] : [
           3, 2, 4, 1,
           1, 4, 2, 3,
           4, 3, 1, 2,
@@ -152,17 +148,17 @@ export const DAILY_BANK = {
         size: 4,
         given: [
           2, 0, 4, 0,
-          0, 4, 0, 1,
-          1, 0, 2, 0,
-          0, 2, 0, 4
+          0, 3, 0, 2,
+          1, 0, 3, 0,
+          0, 4, 0, 1
         ]
       },
       solution_payload: {
         solution: [
           2, 1, 4, 3,
-          3, 4, 1, 2, // Wait: row2 col4 given=1! Let's fix row2: [3,4,2,1]
-          1, 3, 2, 4,
-          4, 2, 3, 1
+          4, 3, 1, 2,
+          1, 2, 3, 4,
+          3, 4, 2, 1
         ]
       },
       max_attempts: 10
@@ -349,100 +345,6 @@ export const DAILY_BANK = {
   ]
 };
 
-// Fix sudoku-mini puzzles cleanly & deterministically:
-DAILY_BANK['sudoku-mini'] = [
-  {
-    public_payload: {
-      size: 4,
-      given: [
-        1, 0, 0, 4,
-        0, 4, 1, 0,
-        0, 1, 4, 0,
-        4, 0, 0, 1
-      ]
-    },
-    solution_payload: {
-      solution: [
-        1, 2, 3, 4,
-        3, 4, 1, 2,
-        2, 1, 4, 3,
-        4, 3, 2, 1
-      ]
-    },
-    max_attempts: 10
-  },
-  {
-    public_payload: {
-      size: 4,
-      given: [
-        0, 2, 0, 1,
-        1, 0, 2, 0,
-        0, 3, 0, 2,
-        2, 0, 1, 0
-      ]
-    },
-    solution_payload: {
-      solution: [
-        3, 2, 4, 1,
-        1, 4, 2, 3,
-        4, 3, 1, 2,
-        2, 1, 3, 4
-      ]
-    },
-    max_attempts: 10
-  },
-  {
-    public_payload: {
-      size: 4,
-      given: [
-        2, 0, 4, 0,
-        0, 4, 0, 1,
-        1, 0, 2, 0,
-        0, 2, 0, 4
-      ]
-    },
-    solution_payload: {
-      solution: [
-        2, 1, 4, 3,
-        3, 4, 2, 1,
-        1, 3, 2, 4, // wait: col 3 has 4,2,2,0 -> invalid! Let's fix grid 3 carefully:
-        4, 2, 3, 1
-      ]
-    },
-    max_attempts: 10
-  }
-];
-
-// Replace grid 3 with a verified valid 4x4 Latin square + 2x2 box sudoku:
-// Row 1: 2 1 4 3
-// Row 2: 3 4 2 1 -> box(0,0):2,1,3,4 ok; box(0,1):4,3,2,1 ok
-// Row 3: 1 3 0 0 -> wait col3 needs {4,2} -> {1,3}; col4 needs {3,1} -> {2,4}; row3={1,2,3,4}?
-// Let's use:
-// 2 1 4 3
-// 4 3 1 2
-// 1 2 3 4
-// 3 4 2 1
-DAILY_BANK['sudoku-mini'][2] = {
-  public_payload: {
-    size: 4,
-    given: [
-      2, 0, 4, 0,
-      0, 3, 0, 2,
-      1, 0, 3, 0,
-      0, 4, 0, 1
-    ]
-  },
-  solution_payload: {
-    solution: [
-      2, 1, 4, 3,
-      4, 3, 1, 2,
-      1, 2, 3, 4,
-      3, 4, 2, 1
-    ]
-  },
-  max_attempts: 10
-};
-
 export const DAILY_GAME_SLUGS = Object.keys(DAILY_BANK);
 
 export function getIstDateOffset(istDateStr, offsetDays = 0) {
@@ -457,6 +359,66 @@ export function computePuzzleNumber(istDateStr) {
   return Math.max(1, Math.floor((cur - start) / 86400000) + 1);
 }
 
+const SUDOKU_BOXES = [
+  [0, 1, 4, 5],
+  [2, 3, 6, 7],
+  [8, 9, 12, 13],
+  [10, 11, 14, 15]
+];
+
+function isValidSudokuGrid(grid) {
+  if (!Array.isArray(grid) || grid.length !== 16) return false;
+  if (grid.some((n) => !Number.isInteger(n) || n < 1 || n > 4)) return false;
+  for (let r = 0; r < 4; r++) {
+    if (new Set(grid.slice(r * 4, r * 4 + 4)).size !== 4) return false;
+  }
+  for (let c = 0; c < 4; c++) {
+    if (new Set([grid[c], grid[c + 4], grid[c + 8], grid[c + 12]]).size !== 4) return false;
+  }
+  for (const box of SUDOKU_BOXES) {
+    if (new Set(box.map((idx) => grid[idx])).size !== 4) return false;
+  }
+  return true;
+}
+
+export function countSudokuSolutions(given) {
+  if (!Array.isArray(given) || given.length !== 16) return 0;
+  const grid = given.map(Number);
+  let count = 0;
+  function canPlace(idx, val) {
+    const r = Math.floor(idx / 4);
+    const c = idx % 4;
+    for (let k = 0; k < 4; k++) {
+      if (grid[r * 4 + k] === val || grid[k * 4 + c] === val) return false;
+    }
+    const br = Math.floor(r / 2) * 2;
+    const bc = Math.floor(c / 2) * 2;
+    for (let dr = 0; dr < 2; dr++) {
+      for (let dc = 0; dc < 2; dc++) {
+        if (grid[(br + dr) * 4 + (bc + dc)] === val) return false;
+      }
+    }
+    return true;
+  }
+  function solve(pos) {
+    if (count > 1) return;
+    while (pos < 16 && grid[pos] !== 0) pos++;
+    if (pos === 16) {
+      count += 1;
+      return;
+    }
+    for (let v = 1; v <= 4; v++) {
+      if (canPlace(pos, v)) {
+        grid[pos] = v;
+        solve(pos + 1);
+        grid[pos] = 0;
+      }
+    }
+  }
+  solve(0);
+  return count;
+}
+
 export function validateBankEntry(slug, entry) {
   if (!entry?.public_payload || !entry?.solution_payload) return false;
   if (slug === 'number-wordle') {
@@ -467,15 +429,13 @@ export function validateBankEntry(slug, entry) {
     return path.length >= 2 && path.every((w) => FOUR_LETTER_WORDS.has(w));
   }
   if (slug === 'sudoku-mini') {
+    const given = entry.public_payload.given;
     const sol = entry.solution_payload.solution;
-    if (!Array.isArray(sol) || sol.length !== 16) return false;
-    for (let r = 0; r < 4; r++) {
-      if (new Set(sol.slice(r * 4, r * 4 + 4)).size !== 4) return false;
+    if (!Array.isArray(given) || given.length !== 16 || !isValidSudokuGrid(sol)) return false;
+    for (let i = 0; i < 16; i++) {
+      if (given[i] !== 0 && given[i] !== sol[i]) return false;
     }
-    for (let c = 0; c < 4; c++) {
-      if (new Set([sol[c], sol[c + 4], sol[c + 8], sol[c + 12]]).size !== 4) return false;
-    }
-    return true;
+    return countSudokuSolutions(given) === 1;
   }
   return true;
 }
