@@ -32,6 +32,11 @@ export async function GET(request) {
       return errorResponse(request, 'Numeric movie id is required for credits', 400);
     }
     url = new URL(`https://api.themoviedb.org/3/movie/${movieId}/credits`);
+  } else if (type === 'person_credits') {
+    if (!/^\d{1,10}$/.test(movieId)) {
+      return errorResponse(request, 'Numeric person id is required for person_credits', 400);
+    }
+    url = new URL(`https://api.themoviedb.org/3/person/${movieId}/movie_credits`);
   } else if (type === 'person') {
     if (query.length < 2) return errorResponse(request, 'Query must be at least 2 characters', 400);
     url = new URL('https://api.themoviedb.org/3/search/person');
@@ -71,6 +76,28 @@ export async function GET(request) {
           movieId: Number(movieId),
           cast,
           directors,
+          attribution: 'This product uses the TMDB API but is not endorsed or certified by TMDB.'
+        },
+        { cacheControl: 'public, s-maxage=3600, stale-while-revalidate=7200' }
+      );
+    }
+
+    if (type === 'person_credits') {
+      const credits = (json.cast || [])
+        .filter((m) => m.title && m.release_date)
+        .sort((a, b) => (b.popularity || 0) - (a.popularity || 0))
+        .slice(0, 12)
+        .map((m) => ({
+          id: m.id,
+          title: m.title,
+          year: m.release_date ? m.release_date.slice(0, 4) : '',
+          posterUrl: m.poster_path ? `https://image.tmdb.org/t/p/w342${m.poster_path}` : null
+        }));
+      return jsonResponse(
+        request,
+        {
+          personId: Number(movieId),
+          credits,
           attribution: 'This product uses the TMDB API but is not endorsed or certified by TMDB.'
         },
         { cacheControl: 'public, s-maxage=3600, stale-while-revalidate=7200' }

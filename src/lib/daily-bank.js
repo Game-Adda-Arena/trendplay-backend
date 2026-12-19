@@ -75,22 +75,22 @@ export const DAILY_BANK = {
   ],
   'word-ladder': [
     {
-      public_payload: { start: 'COLD', target: 'WARM', par: 4, hint: 'Change one letter per step: COLD -> CORD -> CARD -> WARD -> WARM' },
+      public_payload: { start: 'COLD', target: 'WARM', par: 4, hint: 'First step: try changing one letter to make a rope or string.' },
       solution_payload: { start: 'COLD', answer: 'WARM', samplePath: ['COLD', 'CORD', 'CARD', 'WARD', 'WARM'] },
       max_attempts: 8
     },
     {
-      public_payload: { start: 'HEAD', target: 'TAIL', par: 5, hint: 'Change one letter per step to turn HEAD into TAIL' },
+      public_payload: { start: 'HEAD', target: 'TAIL', par: 5, hint: 'First step: try turning HEAD into a word meaning to mend.' },
       solution_payload: { start: 'HEAD', answer: 'TAIL', samplePath: ['HEAD', 'HEAL', 'TEAL', 'TELL', 'TALL', 'TAIL'] },
       max_attempts: 9
     },
     {
-      public_payload: { start: 'LOVE', target: 'HATE', par: 4, hint: 'Change one letter per step: LOVE -> COVE -> CAVE -> HAVE -> HATE' },
+      public_payload: { start: 'LOVE', target: 'HATE', par: 4, hint: 'First step: try turning LOVE into a small coastal bay.' },
       solution_payload: { start: 'LOVE', answer: 'HATE', samplePath: ['LOVE', 'COVE', 'CAVE', 'HAVE', 'HATE'] },
       max_attempts: 8
     },
     {
-      public_payload: { start: 'DARK', target: 'DAWN', par: 3, hint: 'Change one letter per step from DARK to DAWN' },
+      public_payload: { start: 'DARK', target: 'DAWN', par: 2, hint: 'First step: swap one letter near the end to get a mild expletive.' },
       solution_payload: { start: 'DARK', answer: 'DAWN', samplePath: ['DARK', 'DARN', 'DAWN'] },
       max_attempts: 8
     }
@@ -270,36 +270,40 @@ export const DAILY_BANK = {
   'flag-guess': [
     {
       public_payload: {
+        countryCode: 'IN',
         stripes: ['#FF9933', '#FFFFFF', '#138808'],
         dir: 'h',
-        options: ['India', 'Ireland', 'Italy', 'Niger']
+        options: ['India', 'Ireland', 'Italy', 'Japan']
       },
       solution_payload: { answer: 'India', aliases: ['Republic of India'] },
       max_attempts: 3
     },
     {
       public_payload: {
+        countryCode: 'JP',
         stripes: ['#FFFFFF', '#BC002D', '#FFFFFF'],
         dir: 'h',
-        options: ['Japan', 'South Korea', 'Switzerland', 'Poland']
+        options: ['Japan', 'South Korea', 'Switzerland', 'Brazil']
       },
       solution_payload: { answer: 'Japan', aliases: [] },
       max_attempts: 3
     },
     {
       public_payload: {
+        countryCode: 'FR',
         stripes: ['#0055A4', '#FFFFFF', '#EF4135'],
         dir: 'v',
-        options: ['France', 'Italy', 'Netherlands', 'Belgium']
+        options: ['France', 'Germany', 'Netherlands', 'Canada']
       },
       solution_payload: { answer: 'France', aliases: [] },
       max_attempts: 3
     },
     {
       public_payload: {
+        countryCode: 'DE',
         stripes: ['#000000', '#DD0000', '#FFCE00'],
         dir: 'h',
-        options: ['Germany', 'Belgium', 'Spain', 'Austria']
+        options: ['Germany', 'Brazil', 'Spain', 'Austria']
       },
       solution_payload: { answer: 'Germany', aliases: [] },
       max_attempts: 3
@@ -419,6 +423,31 @@ export function countSudokuSolutions(given) {
   return count;
 }
 
+export function computeWordLadderBfsPar(startRaw, targetRaw) {
+  const start = String(startRaw || '').toUpperCase();
+  const target = String(targetRaw || '').toUpperCase();
+  if (start === target) return 0;
+  if (!FOUR_LETTER_WORDS.has(start) || !FOUR_LETTER_WORDS.has(target)) return -1;
+  const visited = new Set([start]);
+  const queue = [[start, 0]];
+  while (queue.length > 0) {
+    const [word, dist] = queue.shift();
+    for (let i = 0; i < 4; i++) {
+      for (let c = 65; c <= 90; c++) {
+        const ch = String.fromCharCode(c);
+        if (ch === word[i]) continue;
+        const next = word.slice(0, i) + ch + word.slice(i + 1);
+        if (next === target) return dist + 1;
+        if (FOUR_LETTER_WORDS.has(next) && !visited.has(next)) {
+          visited.add(next);
+          queue.push([next, dist + 1]);
+        }
+      }
+    }
+  }
+  return -1;
+}
+
 export function validateBankEntry(slug, entry) {
   if (!entry?.public_payload || !entry?.solution_payload) return false;
   if (slug === 'number-wordle') {
@@ -426,7 +455,16 @@ export function validateBankEntry(slug, entry) {
   }
   if (slug === 'word-ladder') {
     const path = entry.solution_payload.samplePath || [];
-    return path.length >= 2 && path.every((w) => FOUR_LETTER_WORDS.has(w));
+    if (path.length < 2 || !path.every((w) => FOUR_LETTER_WORDS.has(w))) return false;
+    const bfsPar = computeWordLadderBfsPar(entry.public_payload.start, entry.public_payload.target);
+    if (bfsPar <= 0 || entry.public_payload.par !== bfsPar) return false;
+    const hint = String(entry.public_payload.hint || '').toUpperCase();
+    if (hint.includes('->') || hint.includes(String(entry.public_payload.target).toUpperCase())) return false;
+    return true;
+  }
+  if (slug === 'flag-guess') {
+    const opts = entry.public_payload.options || [];
+    return new Set(opts).size === opts.length && !opts.includes('Niger');
   }
   if (slug === 'sudoku-mini') {
     const given = entry.public_payload.given;
