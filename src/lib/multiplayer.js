@@ -84,6 +84,88 @@ export function buildRoundChallenge(gameSlug, roundNumber = 1, playerIds = []) {
       solution: { minValidMs: 80, delayMs, flashAtMs }
     };
   }
+  if (gameSlug === 'tic-tac-toe') {
+    return {
+      prompt: {
+        type: 'board',
+        gameSlug,
+        roundNumber,
+        turnOrder: playerIds,
+        turnIdx: 0,
+        boardState: { board: Array(9).fill(null), size: 3 }
+      },
+      solution: { type: 'board', gameSlug }
+    };
+  }
+  if (gameSlug === 'dots-and-boxes') {
+    return {
+      prompt: {
+        type: 'board',
+        gameSlug,
+        roundNumber,
+        turnOrder: playerIds,
+        turnIdx: 0,
+        boardState: { N: 4, hLines: Array(12).fill(0), vLines: Array(12).fill(0), boxes: Array(9).fill(0) }
+      },
+      solution: { type: 'board', gameSlug }
+    };
+  }
+  if (gameSlug === 'chess' || gameSlug === 'ludo') {
+    return {
+      prompt: {
+        type: 'board',
+        gameSlug,
+        roundNumber,
+        turnOrder: playerIds,
+        turnIdx: 0,
+        boardState: { moves: [], lastDice: null }
+      },
+      solution: { type: 'board', gameSlug }
+    };
+  }
+  if (gameSlug === 'jackaroo') {
+    const suits = ['♠', '♥', '♦', '♣'];
+    const ranks = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
+    const deck = [];
+    for (const suit of suits) {
+      for (const rank of ranks) deck.push({ id: `${rank}${suit}`, rank, suit });
+    }
+    for (let i = deck.length - 1; i > 0; i--) {
+      const j = randomBytes(2).readUInt16BE(0) % (i + 1);
+      [deck[i], deck[j]] = [deck[j], deck[i]];
+    }
+    const hands = {};
+    const handCounts = {};
+    let idx = 0;
+    for (const uid of playerIds) {
+      hands[uid] = deck.slice(idx, idx + 4);
+      handCounts[uid] = 4;
+      idx += 4;
+    }
+    const marbles = {};
+    for (const uid of playerIds) marbles[uid] = [-1, -1, -1, -1];
+    return {
+      prompt: {
+        type: 'board',
+        gameSlug,
+        roundNumber,
+        turnOrder: playerIds,
+        turnIdx: 0,
+        boardState: {
+          marbles,
+          handCounts,
+          discardPile: [],
+          deckCount: deck.length - idx
+        }
+      },
+      solution: {
+        type: 'board',
+        gameSlug,
+        deck: deck.slice(idx),
+        hands
+      }
+    };
+  }
   throw new Error(`Unsupported multiplayer game: ${gameSlug}`);
 }
 

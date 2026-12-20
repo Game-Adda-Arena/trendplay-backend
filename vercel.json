@@ -8,7 +8,7 @@
     },
     {
       "path": "/api/cron/shop-sweep",
-      "schedule": "*/30 * * * *"
+      "schedule": "0 19 * * *"
     }
   ],
   "headers": [

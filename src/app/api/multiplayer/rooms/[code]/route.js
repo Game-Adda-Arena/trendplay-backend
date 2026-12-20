@@ -62,13 +62,23 @@ export async function GET(request, { params }) {
   if (room.status === 'active' && room.current_round > 0) {
     const { data: roundRow } = await service
       .from('game_rounds')
-      .select('id, round_number, prompt_payload, active_turn_user_id, started_at')
+      .select('id, round_number, prompt_payload, solution_payload, active_turn_user_id, started_at')
       .eq('room_id', room.id)
       .eq('round_number', room.current_round)
       .maybeSingle();
 
     if (roundRow) {
-      currentRound = roundRow;
+      const safePrompt = { ...(roundRow.prompt_payload || {}) };
+      if (room.games?.slug === 'jackaroo' && roundRow.solution_payload?.hands) {
+        safePrompt.myHand = roundRow.solution_payload.hands[auth.user.id] || [];
+      }
+      currentRound = {
+        id: roundRow.id,
+        round_number: roundRow.round_number,
+        prompt_payload: safePrompt,
+        active_turn_user_id: roundRow.active_turn_user_id,
+        started_at: roundRow.started_at
+      };
       const { data: moveRows } = await service
         .from('game_moves')
         .select('id, user_id, seq_number, move_payload, score_delta, created_at')

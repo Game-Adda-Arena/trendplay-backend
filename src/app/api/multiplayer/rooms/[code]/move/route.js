@@ -100,6 +100,116 @@ export async function POST(request, { params }) {
     return jsonResponse(request, { secretSet: true, roundPrompt: updatedPrompt }, { status: 200 });
   }
 
+  if (prompt.type === 'board') {
+    const turnOrder = Array.isArray(prompt.turnOrder) ? prompt.turnOrder : [];
+    const currentTurnIdx = Number(prompt.turnIdx || 0);
+    const expectedUid = turnOrder[currentTurnIdx];
+    if (expectedUid && expectedUid !== auth.user.id) {
+      return errorResponse(request, 'Not your turn', 403, 'OUT_OF_TURN');
+    }
+
+    const mv = parsedMove.data.move || {};
+    const nextBoardState = { ...(prompt.boardState || {}) };
+    let nextSolution = { ...(round.solution_payload || {}) };
+    let advanceTurn = true;
+    let winnerUid = null;
+
+    if (room.games.slug === 'tic-tac-toe') {
+      const board = Array.isArray(nextBoardState.board) ? [...nextBoardState.board] : Array(9).fill(null);
+      const cell = Number(mv.cell);
+      if (!Number.isInteger(cell) || cell < 0 || cell >= 9 || board[cell]) {
+        return errorResponse(request, 'Invalid cell', 400, 'INVALID_MOVE');
+      }
+      const mark = currentTurnIdx === 0 ? 'X' : 'O';
+      board[cell] = mark;
+      nextBoardState.board = board;
+      const lines = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
+      if (lines.some(([a,b,c]) => board[a] && board[a] === board[b] && board[a] === board[c])) {
+        winnerUid = auth.user.id;
+      } else if (board.every(Boolean)) {
+        winnerUid = 'DRAW';
+      }
+    } else if (room.games.slug === 'dots-and-boxes') {
+      const N = 4;
+      const hLines = [...(nextBoardState.hLines || Array(12).fill(0))];
+      const vLines = [...(nextBoardState.vLines || Array(12).fill(0))];
+      const boxes = [...(nextBoardState.boxes || Array(9).fill(0))];
+      const actor = currentTurnIdx + 1;
+      if (mv.lineType === 'h') {
+        if (hLines[mv.idx]) return errorResponse(request, 'Line already drawn', 400, 'INVALID_MOVE');
+        hLines[mv.idx] = actor;
+      } else if (mv.lineType === 'v') {
+        if (vLines[mv.idx]) return errorResponse(request, 'Line already drawn', 400, 'INVALID_MOVE');
+        vLines[mv.idx] = actor;
+      } else {
+        return errorResponse(request, 'Invalid line', 400, 'INVALID_MOVE');
+      }
+      let captured = 0;
+      for (let r = 0; r < N - 1; r++) {
+        for (let c = 0; c < N - 1; c++) {
+          const bi = r * (N - 1) + c;
+          if (!boxes[bi] && hLines[r * (N - 1) + c] && hLines[(r + 1) * (N - 1) + c] && vLines[r * N + c] && vLines[r * N + c + 1]) {
+            boxes[bi] = actor;
+            captured++;
+          }
+        }
+      }
+      nextBoardState.hLines = hLines;
+      nextBoardState.vLines = vLines;
+      nextBoardState.boxes = boxes;
+      if (captured > 0) advanceTurn = false;
+      if (boxes.every(Boolean)) {
+        const s1 = boxes.filter((b) => b === 1).length;
+        const s2 = boxes.filter((b) => b === 2).length;
+        winnerUid = s1 === s2 ? 'DRAW' : s1 > s2 ? turnOrder[0] : turnOrder[1];
+      }
+    } else if (room.games.slug === 'jackaroo') {
+      const hands = { ...(nextSolution.hands || {}) };
+      const myHand = [...(hands[auth.user.id] || [])];
+      const playedIdx = myHand.findIndex((c) => c.id === mv.cardId);
+      if (playedIdx === -1) return errorResponse(request, 'Card not in your hand', 400, 'INVALID_MOVE');
+      const [playedCard] = myHand.splice(playedIdx, 1);
+      hands[auth.user.id] = myHand;
+      nextSolution.hands = hands;
+
+      const handCounts = { ...(nextBoardState.handCounts || {}) };
+      handCounts[auth.user.id] = myHand.length;
+      const discardPile = [...(nextBoardState.discardPile || []), playedCard];
+      nextBoardState.handCounts = handCounts;
+      nextBoardState.discardPile = discardPile.slice(-6);
+      nextBoardState.lastAction = mv.action || `${playedCard.id} played`;
+      if (mv.marbles) nextBoardState.marbles = mv.marbles;
+    } else {
+      nextBoardState.moves = [...(nextBoardState.moves || []), { userId: auth.user.id, move: mv }].slice(-40);
+      if (mv.winnerUid) winnerUid = mv.winnerUid;
+    }
+
+    const nextTurnIdx = advanceTurn && turnOrder.length ? (currentTurnIdx + 1) % turnOrder.length : currentTurnIdx;
+    const updatedPrompt = { ...prompt, turnIdx: nextTurnIdx, boardState: nextBoardState };
+    const nextTurnUid = turnOrder[nextTurnIdx] || null;
+
+    await service
+      .from('game_rounds')
+      .update({
+        prompt_payload: updatedPrompt,
+        solution_payload: nextSolution,
+        active_turn_user_id: nextTurnUid,
+        ...(winnerUid ? { ended_at: new Date().toISOString() } : {})
+      })
+      .eq('id', round.id);
+
+    if (winnerUid) {
+      if (winnerUid !== 'DRAW') {
+        const { data: wMem } = await service.from('room_players').select('score').eq('room_id', room.id).eq('user_id', winnerUid).maybeSingle();
+        await service.from('room_players').update({ score: (wMem?.score || 0) + 500 }).eq('room_id', room.id).eq('user_id', winnerUid);
+      }
+      await finalizeRoomMatch(service, room.id);
+    }
+
+    await service.from('multiplayer_rooms').update({ last_activity_at: new Date().toISOString() }).eq('id', room.id);
+    return jsonResponse(request, { ok: true, roundPrompt: updatedPrompt, finished: Boolean(winnerUid) }, { status: 200 });
+  }
+
   if (prompt.setterId) {
     if (!prompt.secretReady) {
       return errorResponse(request, 'Waiting for setter to choose the secret first', 409, 'WAITING_FOR_SECRET');
