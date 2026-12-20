@@ -45,28 +45,58 @@ export async function validateWordWithFallback(wordRaw) {
     }
   }
 
+  let valid = false;
+  let source = 'none';
+  let networkFailed = false;
+
   try {
     const res = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${word.toLowerCase()}`, {
-      signal: AbortSignal.timeout(2000)
+      signal: AbortSignal.timeout(3000)
     });
-    const valid = res.ok;
-    if (valid) {
-      rememberWord(word);
-      if (isServiceRoleConfigured()) {
-        try {
-          const service = getServiceClient();
-          await service
-            .from('custom_dictionary_words')
-            .upsert({ word, word_length: word.length, source: 'dictionaryapi' }, { onConflict: 'word' });
-        } catch {
-          // Ignore if table not migrated yet
+    if (res.ok) {
+      valid = true;
+      source = 'dictionaryapi';
+    }
+  } catch {
+    networkFailed = true;
+  }
+
+  // Datamuse handles plurals & inflections (e.g. PLAYS, GAMES) where dictionaryapi.dev returns 404
+  if (!valid) {
+    try {
+      const dmRes = await fetch(`https://api.datamuse.com/words?sp=${word.toLowerCase()}&max=1`, {
+        signal: AbortSignal.timeout(3000)
+      });
+      if (dmRes.ok) {
+        const list = await dmRes.json();
+        if (Array.isArray(list) && list.some((item) => String(item?.word || '').toUpperCase() === word)) {
+          valid = true;
+          source = 'datamuse';
+          networkFailed = false;
         }
       }
+    } catch {
+      networkFailed = true;
     }
+  }
+
+  if (valid) {
+    rememberWord(word);
+    if (isServiceRoleConfigured()) {
+      try {
+        const service = getServiceClient();
+        await service
+          .from('custom_dictionary_words')
+          .upsert({ word, word_length: word.length, source }, { onConflict: 'word' });
+      } catch {
+        // Ignore if table not migrated yet
+      }
+    }
+  }
+
+  if (!networkFailed || valid) {
     if (wordCache.size >= 2000) wordCache.clear();
     wordCache.set(word, valid);
-    return { valid, source: valid ? 'dictionaryapi' : 'none' };
-  } catch {
-    return { valid: false, source: 'unavailable' };
   }
+  return { valid, source: valid ? source : networkFailed ? 'unavailable' : 'none' };
 }
