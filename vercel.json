@@ -5,6 +5,10 @@
     {
       "path": "/api/cron/daily-puzzles?days=7",
       "schedule": "30 18 * * *"
+    },
+    {
+      "path": "/api/cron/shop-sweep",
+      "schedule": "*/30 * * * *"
     }
   ],
   "headers": [

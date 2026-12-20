@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { jsonResponse, errorResponse, optionsResponse } from '@/lib/http';
 import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
 import { sendContactSupportEmail } from '@/lib/email';
+import { getServiceClient, isServiceRoleConfigured } from '@/lib/supabase';
 
 const contactSchema = z.object({
   name: z.string().trim().min(2).max(80),
@@ -30,6 +31,28 @@ export async function POST(request) {
     return errorResponse(request, parsed.error.issues[0]?.message || 'Invalid contact form submission', 400);
   }
 
+  let ticketId = null;
+  if (isServiceRoleConfigured()) {
+    try {
+      const service = getServiceClient();
+      const { data } = await service
+        .from('content_reports')
+        .insert({
+          target_type: 'contact',
+          target_id: parsed.data.subject,
+          reason: `${parsed.data.subject}: ${parsed.data.message}`,
+          email: parsed.data.email,
+          source: 'contact',
+          status: 'open'
+        })
+        .select('id')
+        .single();
+      ticketId = data?.id || null;
+    } catch {
+      // non-blocking
+    }
+  }
+
   const sent = await sendContactSupportEmail({
     senderName: parsed.data.name,
     senderEmail: parsed.data.email,
@@ -37,9 +60,12 @@ export async function POST(request) {
     message: parsed.data.message
   });
 
+  if (!sent.ok && ticketId) {
+    return jsonResponse(request, { sent: false, saved: true, id: ticketId, note: 'Ticket saved; email notification delayed.' }, { status: 201 });
+  }
   if (!sent.ok) {
     return errorResponse(request, 'Support email delivery is temporarily unavailable. Please email gamepuzzleadda@gmail.com directly.', 503, sent.code || 'EMAIL_UNAVAILABLE');
   }
 
-  return jsonResponse(request, { sent: true, id: sent.id }, { status: 201 });
+  return jsonResponse(request, { sent: true, saved: Boolean(ticketId), id: ticketId || sent.id }, { status: 201 });
 }

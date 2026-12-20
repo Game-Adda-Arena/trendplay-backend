@@ -172,3 +172,77 @@ export const adminRoomCancelSchema = z.object({
 });
 
 export const uuidIdSchema = z.string().uuid();
+
+export const shopItemCreateSchema = z.object({
+  id: z.string().trim().regex(/^[a-z0-9][a-z0-9-]{2,48}$/),
+  category: z.enum(['marble', 'board', 'hint', 'cardback']),
+  name: z.string().trim().min(2).max(40),
+  description: z.string().trim().max(120).optional().default(''),
+  price: z.number().int().min(0).max(100000),
+  sale_price: z.number().int().min(0).max(100000).nullable().optional(),
+  sale_ends_at: z.string().datetime({ offset: true }).nullable().optional(),
+  image_path: z.string().trim().max(300).nullable().optional(),
+  badge: z.enum(['New', 'Hot', 'Limited', 'Popular', 'Festival']).nullable().optional(),
+  featured: z.boolean().optional().default(false),
+  daily_offer: z.boolean().optional().default(false),
+  games: z.array(z.string().trim().min(1).max(60)).min(1).optional().default(['all']),
+  hint_slug: z.string().trim().max(60).nullable().optional(),
+  style: z.record(z.any()).optional().default({}),
+  global_free_until: z.string().datetime({ offset: true }).nullable().optional(),
+  status: z.enum(['draft', 'live', 'hidden', 'retired']).optional().default('draft'),
+  starts_at: z.string().datetime({ offset: true }).nullable().optional(),
+  ends_at: z.string().datetime({ offset: true }).nullable().optional(),
+  sort_order: z.number().int().min(0).max(10000).optional().default(100)
+});
+
+export const shopItemPatchSchema = shopItemCreateSchema.omit({ id: true }).partial();
+
+export const shopBannerCreateSchema = z.object({
+  title: z.string().trim().min(2).max(80),
+  subtitle: z.string().trim().max(160).optional().default(''),
+  image_path: z.string().trim().min(1).max(300),
+  item_id: z.string().trim().max(60).nullable().optional(),
+  starts_at: z.string().datetime({ offset: true }).nullable().optional(),
+  ends_at: z.string().datetime({ offset: true }).nullable().optional(),
+  sort_order: z.number().int().min(0).max(10000).optional().default(100),
+  status: z.enum(['draft', 'live', 'hidden']).optional().default('draft')
+});
+
+export const shopBannerPatchSchema = shopBannerCreateSchema.partial();
+
+export const shopGrantCreateSchema = z.object({
+  itemId: z.string().trim().min(3).max(50),
+  days: z.number().int().min(1).max(90),
+  note: z.string().trim().max(300).optional().default(''),
+  autoEquip: z.boolean().optional().default(false),
+  target: z.object({
+    userIds: z.array(z.string().uuid()).max(500).optional(),
+    usernames: z.array(z.string().trim().min(1).max(60)).max(500).optional(),
+    emails: z.array(z.string().trim().email()).max(500).optional(),
+    cohort: z.object({
+      type: z.enum(['played_game', 'joined_days']),
+      gameSlug: z.string().trim().max(60).optional(),
+      days: z.number().int().min(1).max(90).default(7)
+    }).optional()
+  })
+});
+
+export const shopGrantPatchSchema = z.object({
+  days: z.number().int().min(-89).max(90).optional(),
+  expires_at: z.string().datetime({ offset: true }).optional(),
+  note: z.string().trim().max(300).optional()
+});
+
+export const supportReportSchema = z.object({
+  type: z.enum(['bug', 'abuse', 'shop', 'other']).default('bug'),
+  message: z.string().trim().min(10).max(1000),
+  email: z.string().trim().email().max(160).optional().or(z.literal('')),
+  gameSlug: z.string().trim().max(60).optional().or(z.literal('')),
+  pageUrl: z.string().trim().max(500).optional().or(z.literal('')),
+  source: z.enum(['footer', 'contact', 'game', 'shop']).optional().default('footer'),
+  hp: z.string().max(100).optional()
+});
+
+export const cosmeticsEquipSchema = z.object({
+  itemId: z.string().trim().min(3).max(50)
+});

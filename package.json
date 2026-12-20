@@ -8,13 +8,14 @@
     "build": "next build",
     "start": "next start -p 3001",
     "lint": "next lint",
-    "test": "node --test tests/core.test.mjs tests/contracts.test.mjs tests/multiplayer_and_daily.test.mjs tests/game_status.test.mjs"
+    "test": "node --test tests/core.test.mjs tests/contracts.test.mjs tests/multiplayer_and_daily.test.mjs tests/game_status.test.mjs tests/phase6.test.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.49.4",
     "next": "^15.3.2",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
+    "sharp": "^0.35.6",
     "zod": "^3.24.4"
   }
 }
