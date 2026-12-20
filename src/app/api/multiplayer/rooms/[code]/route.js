@@ -72,6 +72,19 @@ export async function GET(request, { params }) {
       if (room.games?.slug === 'jackaroo' && roundRow.solution_payload?.hands) {
         safePrompt.myHand = roundRow.solution_payload.hands[auth.user.id] || [];
       }
+      if (safePrompt.type === 'imposter' && roundRow.solution_payload) {
+        const sol = roundRow.solution_payload;
+        if (sol.imposterUid && sol.chosenPair) {
+          const isImposter = sol.imposterUid === auth.user.id;
+          safePrompt.myRole = isImposter ? 'imposter' : 'crew';
+          safePrompt.myWord = isImposter ? null : sol.chosenPair.crew;
+          safePrompt.topicHint = sol.chosenPair.hint;
+          if (safePrompt.phase === 'result') {
+            safePrompt.imposterUid = sol.imposterUid;
+            safePrompt.secretWord = sol.chosenPair.crew;
+          }
+        }
+      }
       currentRound = {
         id: roundRow.id,
         round_number: roundRow.round_number,

@@ -175,7 +175,7 @@ export const uuidIdSchema = z.string().uuid();
 
 export const shopItemCreateSchema = z.object({
   id: z.string().trim().regex(/^[a-z0-9][a-z0-9-]{2,48}$/),
-  category: z.enum(['marble', 'board', 'hint', 'cardback']),
+  category: z.enum(['marble', 'board', 'hint', 'cardback', 'avatar']),
   name: z.string().trim().min(2).max(40),
   description: z.string().trim().max(120).optional().default(''),
   price: z.number().int().min(0).max(100000),

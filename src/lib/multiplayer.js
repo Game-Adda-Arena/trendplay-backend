@@ -166,6 +166,75 @@ export function buildRoundChallenge(gameSlug, roundNumber = 1, playerIds = []) {
       }
     };
   }
+  if (gameSlug === 'name-place-animal-thing') {
+    const letters = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'P', 'R', 'S', 'T', 'V', 'W'];
+    const letter = randomItem(letters);
+    return {
+      prompt: {
+        type: 'npat',
+        gameSlug,
+        letter,
+        phase: 'typing',
+        expiresAt: new Date(Date.now() + 45000).toISOString(),
+        submissions: {},
+        rejections: {},
+        confirmed: [],
+        scores: {},
+        playerIds,
+        hint: `Shared letter: ${letter}. Fill Name, Place, Animal & Thing in 45s!`
+      },
+      solution: {
+        type: 'npat',
+        letter
+      }
+    };
+  }
+  if (gameSlug === 'undercover-imposter') {
+    const topics = {
+      'Food & Chai': [
+        { crew: 'Chai', hint: 'Warm Beverage' },
+        { crew: 'Samosa', hint: 'Crispy Snack' },
+        { crew: 'Biryani', hint: 'Spiced Rice Dish' }
+      ],
+      Bollywood: [
+        { crew: 'Shah Rukh Khan', hint: 'Bollywood Actor' },
+        { crew: 'DDLJ', hint: 'Classic Hindi Movie' },
+        { crew: 'Sholay', hint: 'Action Film' }
+      ],
+      Cricket: [
+        { crew: 'Virat Kohli', hint: 'Indian Cricketer' },
+        { crew: 'IPL', hint: 'T20 League' },
+        { crew: 'Yorker', hint: 'Bowling Delivery' }
+      ],
+      'Travel & Places': [
+        { crew: 'Goa', hint: 'Beach Destination' },
+        { crew: 'Mumbai Local', hint: 'City Transport' },
+        { crew: 'Taj Mahal', hint: 'Famous Monument' }
+      ]
+    };
+    return {
+      prompt: {
+        type: 'imposter',
+        gameSlug,
+        phase: 'topic_vote',
+        topics: Object.keys(topics),
+        topicVotes: {},
+        chosenTopic: null,
+        hintRound: 1,
+        expiresAt: new Date(Date.now() + 20000).toISOString(),
+        hints: { 1: {}, 2: {} },
+        votes: {},
+        playerIds,
+        hint: 'Vote on a topic! Majority picks the round theme.'
+      },
+      solution: {
+        type: 'imposter',
+        topics,
+        chosenPair: null,
+        imposterUid: null
+      }
+    };
+  }
   throw new Error(`Unsupported multiplayer game: ${gameSlug}`);
 }
 

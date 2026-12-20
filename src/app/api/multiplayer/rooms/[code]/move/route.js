@@ -1,3 +1,4 @@
+import { randomBytes } from 'crypto';
 import { getServiceClient, isServiceRoleConfigured } from '@/lib/supabase';
 import { requireUser } from '@/lib/auth';
 import { roomCodeSchema, moveSchema } from '@/lib/validation';
@@ -67,11 +68,11 @@ export async function POST(request, { params }) {
     .maybeSingle();
 
   if (!round || round.ended_at) return errorResponse(request, 'Round is closed', 409, 'ROUND_CLOSED');
-  if (round.active_turn_user_id && round.active_turn_user_id !== auth.user.id) {
+  const prompt = round.prompt_payload || {};
+  const isSimultaneous = prompt.type === 'npat' || prompt.type === 'imposter';
+  if (!isSimultaneous && round.active_turn_user_id && round.active_turn_user_id !== auth.user.id) {
     return errorResponse(request, 'Not your turn', 403, 'OUT_OF_TURN');
   }
-
-  const prompt = round.prompt_payload || {};
   if (parsedMove.data.move?.action === 'set_secret') {
     if (!prompt.setterId || prompt.setterId !== auth.user.id) {
       return errorResponse(request, 'Only the round setter can set the secret', 403, 'SETTER_ONLY');
@@ -98,6 +99,231 @@ export async function POST(request, { params }) {
       .eq('id', round.id);
     await service.from('multiplayer_rooms').update({ last_activity_at: new Date().toISOString() }).eq('id', room.id);
     return jsonResponse(request, { secretSet: true, roundPrompt: updatedPrompt }, { status: 200 });
+  }
+
+  if (prompt.type === 'npat') {
+    const mv = parsedMove.data.move || {};
+    const playerIds = Array.isArray(prompt.playerIds) && prompt.playerIds.length ? prompt.playerIds : [auth.user.id];
+    const letter = String(prompt.letter || 'A').toUpperCase();
+    const submissions = { ...(prompt.submissions || {}) };
+    const rejections = { ...(prompt.rejections || {}) };
+    let confirmed = Array.isArray(prompt.confirmed) ? [...prompt.confirmed] : [];
+    let phase = prompt.phase || 'typing';
+
+    const computeNpatScores = (subs, rejs) => {
+      const cats = ['name', 'place', 'animal', 'thing'];
+      const scores = {};
+      for (const uid of playerIds) scores[uid] = 0;
+      for (const cat of cats) {
+        const validWords = {};
+        for (const uid of playerIds) {
+          const raw = String(subs[uid]?.[cat] || '').trim();
+          const rejList = rejs[uid]?.[cat] || [];
+          if (raw.length >= 2 && raw[0].toUpperCase() === letter && rejList.length === 0) {
+            const norm = raw.toLowerCase();
+            validWords[norm] = (validWords[norm] || 0) + 1;
+          }
+        }
+        for (const uid of playerIds) {
+          const raw = String(subs[uid]?.[cat] || '').trim();
+          const rejList = rejs[uid]?.[cat] || [];
+          if (raw.length >= 2 && raw[0].toUpperCase() === letter && rejList.length === 0) {
+            const norm = raw.toLowerCase();
+            scores[uid] += validWords[norm] > 1 ? 5 : 10;
+          }
+        }
+      }
+      return scores;
+    };
+
+    if (mv.action === 'submit_npat') {
+      submissions[auth.user.id] = {
+        name: String(mv.name || '').trim().slice(0, 32),
+        place: String(mv.place || '').trim().slice(0, 32),
+        animal: String(mv.animal || '').trim().slice(0, 32),
+        thing: String(mv.thing || '').trim().slice(0, 32)
+      };
+      const expired = prompt.expiresAt && Date.now() >= new Date(prompt.expiresAt).getTime();
+      if (playerIds.every((uid) => Boolean(submissions[uid])) || expired) {
+        phase = 'verify';
+      }
+    } else if (mv.action === 'advance_phase' && phase === 'typing') {
+      if (prompt.expiresAt && Date.now() >= new Date(prompt.expiresAt).getTime()) {
+        phase = 'verify';
+      }
+    } else if (mv.action === 'toggle_reject' && phase === 'verify') {
+      const targetUid = String(mv.targetUid || '');
+      const cat = String(mv.category || '');
+      if (targetUid && targetUid !== auth.user.id && ['name', 'place', 'animal', 'thing'].includes(cat)) {
+        const targetRej = { ...(rejections[targetUid] || {}) };
+        const arr = Array.isArray(targetRej[cat]) ? [...targetRej[cat]] : [];
+        const idx = arr.indexOf(auth.user.id);
+        if (idx >= 0) arr.splice(idx, 1);
+        else arr.push(auth.user.id);
+        targetRej[cat] = arr;
+        rejections[targetUid] = targetRej;
+      }
+    } else if (mv.action === 'confirm_npat' && phase === 'verify') {
+      if (!confirmed.includes(auth.user.id)) confirmed.push(auth.user.id);
+      if (playerIds.every((uid) => confirmed.includes(uid)) || mv.forceFinish) {
+        phase = 'result';
+      }
+    }
+
+    const scores = phase === 'typing' ? {} : computeNpatScores(submissions, rejections);
+    const updatedPrompt = { ...prompt, phase, submissions, rejections, confirmed, scores };
+    const finished = phase === 'result';
+
+    await service
+      .from('game_rounds')
+      .update({
+        prompt_payload: updatedPrompt,
+        ...(finished ? { ended_at: new Date().toISOString() } : {})
+      })
+      .eq('id', round.id);
+
+    if (finished) {
+      for (const uid of playerIds) {
+        const { data: mem } = await service.from('room_players').select('score').eq('room_id', room.id).eq('user_id', uid).maybeSingle();
+        await service.from('room_players').update({ score: (mem?.score || 0) + (scores[uid] || 0) }).eq('room_id', room.id).eq('user_id', uid);
+      }
+      await finalizeRoomMatch(service, room);
+    }
+
+    await service.from('multiplayer_rooms').update({ last_activity_at: new Date().toISOString() }).eq('id', room.id);
+    return jsonResponse(request, { ok: true, roundPrompt: updatedPrompt, finished }, { status: 200 });
+  }
+
+  if (prompt.type === 'imposter') {
+    const mv = parsedMove.data.move || {};
+    const playerIds = Array.isArray(prompt.playerIds) && prompt.playerIds.length ? prompt.playerIds : [auth.user.id];
+    let phase = prompt.phase || 'topic_vote';
+    const topicVotes = { ...(prompt.topicVotes || {}) };
+    let chosenTopic = prompt.chosenTopic || null;
+    let hintRound = Number(prompt.hintRound || 1);
+    let expiresAt = prompt.expiresAt;
+    const hints = { 1: { ...(prompt.hints?.[1] || {}) }, 2: { ...(prompt.hints?.[2] || {}) } };
+    const votes = { ...(prompt.votes || {}) };
+    let nextSolution = { ...(round.solution_payload || {}) };
+    let ejectedUid = prompt.ejectedUid || null;
+    let winnerSide = prompt.winnerSide || null;
+
+    const startHintsPhase = () => {
+      const counts = {};
+      for (const t of prompt.topics || []) counts[t] = 0;
+      for (const uid of Object.keys(topicVotes)) {
+        const t = topicVotes[uid];
+        if (counts[t] !== undefined) counts[t] += 1;
+      }
+      let bestTopic = (prompt.topics || ['Food & Chai'])[0];
+      let bestCount = -1;
+      for (const [t, c] of Object.entries(counts)) {
+        if (c > bestCount) { bestCount = c; bestTopic = t; }
+      }
+      chosenTopic = bestTopic;
+      const pool = nextSolution.topics?.[chosenTopic] || [{ crew: 'Chai', hint: 'Warm Beverage' }];
+      const chosenPair = pool[randomBytes(2).readUInt16BE(0) % pool.length];
+      const imposterUid = playerIds[randomBytes(2).readUInt16BE(0) % playerIds.length];
+      nextSolution = { ...nextSolution, chosenPair, imposterUid };
+      phase = 'hints_1';
+      hintRound = 1;
+      expiresAt = new Date(Date.now() + 30000).toISOString();
+    };
+
+    const resolveImposterVote = () => {
+      const tally = {};
+      for (const uid of playerIds) tally[uid] = 0;
+      for (const v of Object.values(votes)) {
+        if (tally[v] !== undefined) tally[v] += 1;
+      }
+      let topUid = null;
+      let topCount = -1;
+      let tie = false;
+      for (const [uid, c] of Object.entries(tally)) {
+        if (c > topCount) { topCount = c; topUid = uid; tie = false; }
+        else if (c === topCount) { tie = true; }
+      }
+      ejectedUid = tie || topCount <= 0 ? null : topUid;
+      winnerSide = ejectedUid && ejectedUid === nextSolution.imposterUid ? 'crew' : 'imposter';
+      phase = 'result';
+    };
+
+    const expired = expiresAt && Date.now() >= new Date(expiresAt).getTime();
+
+    if (mv.action === 'vote_topic' && phase === 'topic_vote') {
+      if ((prompt.topics || []).includes(mv.topic)) topicVotes[auth.user.id] = mv.topic;
+      if (playerIds.every((uid) => Boolean(topicVotes[uid])) || expired) startHintsPhase();
+    } else if (mv.action === 'submit_hint' && (phase === 'hints_1' || phase === 'hints_2')) {
+      const rKey = phase === 'hints_1' ? 1 : 2;
+      hints[rKey][auth.user.id] = String(mv.text || '').trim().slice(0, 60) || '...';
+      if (playerIds.every((uid) => Boolean(hints[rKey][uid])) || expired) {
+        if (rKey === 1) {
+          phase = 'hints_2';
+          hintRound = 2;
+          expiresAt = new Date(Date.now() + 30000).toISOString();
+        } else {
+          phase = 'vote';
+          expiresAt = new Date(Date.now() + 30000).toISOString();
+        }
+      }
+    } else if (mv.action === 'vote_imposter' && phase === 'vote') {
+      if (playerIds.includes(mv.targetUid)) votes[auth.user.id] = mv.targetUid;
+      if (playerIds.every((uid) => Boolean(votes[uid])) || expired) resolveImposterVote();
+    } else if (mv.action === 'advance_phase' && expired) {
+      if (phase === 'topic_vote') startHintsPhase();
+      else if (phase === 'hints_1') { phase = 'hints_2'; hintRound = 2; expiresAt = new Date(Date.now() + 30000).toISOString(); }
+      else if (phase === 'hints_2') { phase = 'vote'; expiresAt = new Date(Date.now() + 30000).toISOString(); }
+      else if (phase === 'vote') resolveImposterVote();
+    }
+
+    const updatedPrompt = {
+      ...prompt,
+      phase,
+      topicVotes,
+      chosenTopic,
+      hintRound,
+      expiresAt,
+      hints,
+      votes,
+      ejectedUid,
+      winnerSide
+    };
+    const finished = phase === 'result';
+
+    await service
+      .from('game_rounds')
+      .update({
+        prompt_payload: updatedPrompt,
+        solution_payload: nextSolution,
+        ...(finished ? { ended_at: new Date().toISOString() } : {})
+      })
+      .eq('id', round.id);
+
+    if (finished) {
+      for (const uid of playerIds) {
+        const isImp = uid === nextSolution.imposterUid;
+        const delta = winnerSide === 'crew' ? (isImp ? 0 : 300) : (isImp ? 500 : 0);
+        if (delta > 0) {
+          const { data: mem } = await service.from('room_players').select('score').eq('room_id', room.id).eq('user_id', uid).maybeSingle();
+          await service.from('room_players').update({ score: (mem?.score || 0) + delta }).eq('room_id', room.id).eq('user_id', uid);
+        }
+      }
+      await finalizeRoomMatch(service, room);
+    }
+
+    await service.from('multiplayer_rooms').update({ last_activity_at: new Date().toISOString() }).eq('id', room.id);
+    const clientPrompt = { ...updatedPrompt };
+    if (nextSolution.imposterUid && nextSolution.chosenPair) {
+      const isImp = nextSolution.imposterUid === auth.user.id;
+      clientPrompt.myRole = isImp ? 'imposter' : 'crew';
+      clientPrompt.myWord = isImp ? null : nextSolution.chosenPair.crew;
+      clientPrompt.topicHint = nextSolution.chosenPair.hint;
+      if (finished) {
+        clientPrompt.imposterUid = nextSolution.imposterUid;
+        clientPrompt.secretWord = nextSolution.chosenPair.crew;
+      }
+    }
+    return jsonResponse(request, { ok: true, roundPrompt: clientPrompt, finished }, { status: 200 });
   }
 
   if (prompt.type === 'board') {
