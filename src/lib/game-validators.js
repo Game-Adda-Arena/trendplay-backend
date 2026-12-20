@@ -291,6 +291,7 @@ export function evaluateDailySubmission(gameSlug, guess, solutionPayload, contex
 export const MULTIPLAYER_SUPPORTED_SLUGS = new Set([
   'shabd-guess',
   'lock-code',
+  'word-blanks',
   'emoji-film',
   'flag-guess',
   'reaction-speed'

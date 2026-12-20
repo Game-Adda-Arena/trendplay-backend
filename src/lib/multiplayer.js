@@ -166,6 +166,29 @@ export function buildRoundChallenge(gameSlug, roundNumber = 1, playerIds = []) {
       }
     };
   }
+  if (gameSlug === 'word-blanks') {
+    const setterId = playerIds[(roundNumber - 1) % Math.max(1, playerIds.length)] || null;
+    return {
+      prompt: {
+        type: 'word-blanks',
+        gameSlug,
+        setterId,
+        secretReady: false,
+        length: 0,
+        blanks: [],
+        guessed: [],
+        wrong: [],
+        lives: 6,
+        pendingLetter: null,
+        wordHint: '',
+        hint: 'Player 1 is setting a secret word for Word Blanks...'
+      },
+      solution: {
+        type: 'word-blanks',
+        answer: null
+      }
+    };
+  }
   if (gameSlug === 'name-place-animal-thing') {
     const letters = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'P', 'R', 'S', 'T', 'V', 'W'];
     const letter = randomItem(letters);

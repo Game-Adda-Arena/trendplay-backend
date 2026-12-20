@@ -69,7 +69,7 @@ export async function POST(request, { params }) {
 
   if (!round || round.ended_at) return errorResponse(request, 'Round is closed', 409, 'ROUND_CLOSED');
   const prompt = round.prompt_payload || {};
-  const isSimultaneous = prompt.type === 'npat' || prompt.type === 'imposter';
+  const isSimultaneous = prompt.type === 'npat' || prompt.type === 'imposter' || prompt.type === 'word-blanks';
   if (!isSimultaneous && round.active_turn_user_id && round.active_turn_user_id !== auth.user.id) {
     return errorResponse(request, 'Not your turn', 403, 'OUT_OF_TURN');
   }
@@ -90,15 +90,145 @@ export async function POST(request, { params }) {
       if (!/^\d{4}$/.test(rawSecret)) {
         return errorResponse(request, 'Choose a 4-digit PIN (0-9)', 400, 'INVALID_SECRET');
       }
+    } else if (room.games.slug === 'word-blanks') {
+      if (!/^[A-Z]{3,10}$/.test(rawSecret)) {
+        return errorResponse(request, 'Choose a 3 to 10 letter word (A-Z)', 400, 'INVALID_SECRET');
+      }
     }
     const expiresAt = new Date(Date.now() + 180000).toISOString();
-    const updatedPrompt = { ...prompt, secretReady: true, expiresAt, hint: 'Secret locked! Guesser, make your move (3:00 limit).' };
+    const updatedPrompt = {
+      ...prompt,
+      secretReady: true,
+      expiresAt,
+      ...(room.games.slug === 'word-blanks'
+        ? {
+            length: rawSecret.length,
+            blanks: Array(rawSecret.length).fill(''),
+            wordHint: String(parsedMove.data.move.hint || '').trim().slice(0, 60),
+            hint: `Word locked (${rawSecret.length} letters)! Guesser, pick a letter.`
+          }
+        : { hint: 'Secret locked! Guesser, make your move (3:00 limit).' })
+    };
     await service
       .from('game_rounds')
       .update({ prompt_payload: updatedPrompt, solution_payload: { answer: rawSecret } })
       .eq('id', round.id);
     await service.from('multiplayer_rooms').update({ last_activity_at: new Date().toISOString() }).eq('id', room.id);
     return jsonResponse(request, { secretSet: true, roundPrompt: updatedPrompt }, { status: 200 });
+  }
+
+  if (prompt.type === 'word-blanks') {
+    if (!prompt.secretReady) {
+      return errorResponse(request, 'Waiting for setter to choose the word first', 409, 'WAITING_FOR_SECRET');
+    }
+    const mv = parsedMove.data.move || {};
+    const answer = String(round.solution_payload?.answer || '').toUpperCase();
+    const blanks = Array.isArray(prompt.blanks) ? [...prompt.blanks] : Array(answer.length).fill('');
+    const guessed = Array.isArray(prompt.guessed) ? [...prompt.guessed] : [];
+    const wrong = Array.isArray(prompt.wrong) ? [...prompt.wrong] : [];
+    let lives = Number(prompt.lives ?? 6);
+    let pendingLetter = prompt.pendingLetter || null;
+    let pendingBy = prompt.pendingBy || null;
+    let winnerUid = null;
+
+    if (mv.action === 'guess_letter') {
+      if (prompt.setterId === auth.user.id) {
+        return errorResponse(request, 'Setter cannot guess their own word', 403, 'SETTER_CANNOT_GUESS');
+      }
+      if (pendingLetter) {
+        return errorResponse(request, 'Waiting for setter to approve or reject current letter', 409, 'PENDING_APPROVAL');
+      }
+      const ch = String(mv.letter || '').trim().toUpperCase();
+      if (!/^[A-Z]$/.test(ch) || guessed.includes(ch)) {
+        return errorResponse(request, 'Pick an unused letter A-Z', 400, 'INVALID_LETTER');
+      }
+      pendingLetter = ch;
+      pendingBy = auth.user.id;
+    } else if (mv.action === 'resolve_letter') {
+      if (prompt.setterId !== auth.user.id) {
+        return errorResponse(request, 'Only the word setter can approve or reject', 403, 'SETTER_ONLY');
+      }
+      if (!pendingLetter) {
+        return errorResponse(request, 'No pending letter to resolve', 409, 'NO_PENDING_LETTER');
+      }
+      const ch = pendingLetter;
+      guessed.push(ch);
+      if (answer.includes(ch)) {
+        for (let i = 0; i < answer.length; i++) {
+          if (answer[i] === ch) blanks[i] = ch;
+        }
+      } else {
+        wrong.push(ch);
+        lives = Math.max(0, lives - 1);
+      }
+      const guesserUid = pendingBy;
+      pendingLetter = null;
+      pendingBy = null;
+      if (blanks.every(Boolean)) {
+        winnerUid = guesserUid || auth.user.id;
+      } else if (lives <= 0) {
+        winnerUid = prompt.setterId;
+      }
+    } else {
+      return errorResponse(request, 'Unsupported Word Blanks action', 400, 'INVALID_MOVE');
+    }
+
+    const updatedPrompt = {
+      ...prompt,
+      blanks,
+      guessed,
+      wrong,
+      lives,
+      pendingLetter,
+      pendingBy,
+      ...(winnerUid ? { revealedWord: answer } : {})
+    };
+
+    let nextRound = null;
+    let matchResult = null;
+    const advance = Boolean(winnerUid);
+
+    await service
+      .from('game_rounds')
+      .update({
+        prompt_payload: updatedPrompt,
+        ...(advance ? { ended_at: new Date().toISOString() } : {})
+      })
+      .eq('id', round.id);
+
+    if (winnerUid) {
+      const { data: wMem } = await service.from('room_players').select('score').eq('room_id', room.id).eq('user_id', winnerUid).maybeSingle();
+      await service.from('room_players').update({ score: (wMem?.score || 0) + 500 }).eq('room_id', room.id).eq('user_id', winnerUid);
+      if (room.current_round >= room.total_rounds) {
+        matchResult = await finalizeRoomMatch(service, room);
+      } else {
+        const nextNum = room.current_round + 1;
+        const { data: orderedPlayers } = await service
+          .from('room_players')
+          .select('user_id')
+          .eq('room_id', room.id)
+          .order('joined_at', { ascending: true });
+        const challenge = buildRoundChallenge(room.games.slug, nextNum, (orderedPlayers || []).map((p) => p.user_id));
+        await service.from('multiplayer_rooms').update({ current_round: nextNum }).eq('id', room.id);
+        const { data: nr } = await service
+          .from('game_rounds')
+          .upsert(
+            {
+              room_id: room.id,
+              round_number: nextNum,
+              prompt_payload: challenge.prompt,
+              solution_payload: challenge.solution
+            },
+            { onConflict: 'room_id,round_number' }
+          )
+          .select('id, round_number, prompt_payload, started_at')
+          .single();
+        nextRound = nr;
+      }
+    }
+
+    await service.from('multiplayer_rooms').update({ last_activity_at: new Date().toISOString() }).eq('id', room.id);
+    return jsonResponse(request, { ok: true, roundPrompt: updatedPrompt, roundWon: advance, roundAdvanced: advance, nextRound, matchFinished: Boolean(matchResult), matchResult }, { status: 200 });
   }
 
   if (prompt.type === 'npat') {
