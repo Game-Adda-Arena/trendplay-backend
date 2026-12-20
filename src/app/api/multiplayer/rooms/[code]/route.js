@@ -38,11 +38,14 @@ export async function GET(request, { params }) {
     .order('joined_at', { ascending: true });
 
   const isMember = (players || []).some((p) => p.user_id === auth.user.id);
+  const { searchParams } = new URL(request.url);
+  const wantsSpectate = searchParams.get('spectate') === '1' && !room.is_private;
 
-  // Non-members only receive minimal lobby preview for invite links
-  if (!isMember) {
+  // Non-members only receive minimal lobby preview unless spectating a public room
+  if (!isMember && !wantsSpectate) {
     return jsonResponse(request, {
       isMember: false,
+      canSpectate: !room.is_private,
       preview: {
         roomCode: room.room_code,
         game: room.games,
@@ -77,8 +80,9 @@ export async function GET(request, { params }) {
         userId: m.user_id,
         seqNumber: m.seq_number,
         scoreDelta: m.score_delta,
-        // Never leak another player's raw guess text mid-round
-        guess: m.user_id === auth.user.id ? m.move_payload?.guess : undefined,
+        guess: m.move_payload?.guess,
+        marks: m.move_payload?.marks || [],
+        exact: m.move_payload?.exact,
         createdAt: m.created_at
       }));
     }
@@ -95,7 +99,8 @@ export async function GET(request, { params }) {
   }
 
   return jsonResponse(request, {
-    isMember: true,
+    isMember,
+    isSpectator: !isMember && wantsSpectate,
     room,
     players: players || [],
     currentRound,
@@ -136,9 +141,20 @@ export async function PATCH(request, { params }) {
 
   if (!room) return errorResponse(request, 'Room not found', 404, 'ROOM_NOT_FOUND');
   if (room.host_user_id !== auth.user.id) return errorResponse(request, 'Host privileges required', 403, 'HOST_ONLY');
-  if (room.status !== 'waiting') return errorResponse(request, 'Cannot modify room after match starts', 409, 'ROOM_ACTIVE');
+  if (room.status !== 'waiting' && room.status !== 'finished') {
+    return errorResponse(request, 'Finish or wait before switching game', 409, 'ROOM_ACTIVE');
+  }
 
   const updates = { last_activity_at: new Date().toISOString() };
+  if (room.status === 'finished') {
+    updates.status = 'waiting';
+    updates.current_round = 0;
+    updates.started_at = null;
+    updates.ended_at = null;
+    await service.from('room_players').update({ score: 0, is_ready: true }).eq('room_id', room.id);
+    await service.from('match_results').delete().eq('room_id', room.id);
+    await service.from('game_rounds').delete().eq('room_id', room.id);
+  }
   if (parsed.data.maxPlayers) updates.max_players = parsed.data.maxPlayers;
   if (parsed.data.totalRounds) updates.total_rounds = parsed.data.totalRounds;
   if (parsed.data.gameSlug) {

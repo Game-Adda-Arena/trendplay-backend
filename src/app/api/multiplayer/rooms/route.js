@@ -9,6 +9,26 @@ export async function OPTIONS(request) {
   return optionsResponse(request);
 }
 
+export async function GET(request) {
+  const rl = checkRateLimit(`rooms-list:${getClientIp(request)}`, { limit: 60, windowMs: 60000 });
+  if (!rl.allowed) return errorResponse(request, 'Rate limit exceeded', 429, 'RATE_LIMITED');
+  if (!isServiceRoleConfigured()) return errorResponse(request, 'Service not configured', 503, 'DB_UNCONFIGURED');
+
+  const service = getServiceClient();
+  const nowIso = new Date().toISOString();
+  const { data: rooms, error } = await service
+    .from('multiplayer_rooms')
+    .select('id, room_code, status, max_players, current_round, total_rounds, expires_at, games(slug, title, accent_color), room_players(count)')
+    .eq('is_private', false)
+    .in('status', ['waiting', 'active'])
+    .gt('expires_at', nowIso)
+    .order('last_activity_at', { ascending: false })
+    .limit(12);
+
+  if (error) return errorResponse(request, 'Could not list rooms', 500, 'DB_ERROR');
+  return jsonResponse(request, { rooms: rooms || [] });
+}
+
 export async function POST(request) {
   const rl = checkRateLimit(`room-create:${getClientIp(request)}`, { limit: 10, windowMs: 60000 });
   if (!rl.allowed) return errorResponse(request, 'Too many rooms created. Try again shortly.', 429, 'RATE_LIMITED');

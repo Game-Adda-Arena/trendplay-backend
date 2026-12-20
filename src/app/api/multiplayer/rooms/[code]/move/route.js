@@ -2,7 +2,7 @@ import { getServiceClient, isServiceRoleConfigured } from '@/lib/supabase';
 import { requireUser } from '@/lib/auth';
 import { roomCodeSchema, moveSchema } from '@/lib/validation';
 import { evaluateMultiplayerMove } from '@/lib/game-validators';
-import { isValidFiveLetterWord } from '@/lib/five-letter-dictionary';
+import { validateWordWithFallback } from '@/lib/word-fallback';
 import { buildRoundChallenge, finalizeRoomMatch } from '@/lib/multiplayer';
 import { jsonResponse, errorResponse, optionsResponse } from '@/lib/http';
 import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
@@ -81,7 +81,8 @@ export async function POST(request, { params }) {
     }
     const rawSecret = String(parsedMove.data.move.secret || '').trim().toUpperCase();
     if (room.games.slug === 'shabd-guess') {
-      if (!/^[A-Z]{5}$/.test(rawSecret) || !isValidFiveLetterWord(rawSecret)) {
+      const check = await validateWordWithFallback(rawSecret);
+      if (!/^[A-Z]{5}$/.test(rawSecret) || !check.valid) {
         return errorResponse(request, 'Choose a valid 5-letter word from the dictionary', 400, 'INVALID_SECRET');
       }
     } else if (room.games.slug === 'lock-code') {
@@ -89,7 +90,8 @@ export async function POST(request, { params }) {
         return errorResponse(request, 'Choose a 4-digit PIN (0-9)', 400, 'INVALID_SECRET');
       }
     }
-    const updatedPrompt = { ...prompt, secretReady: true, hint: 'Secret locked! Guesser, make your move.' };
+    const expiresAt = new Date(Date.now() + 180000).toISOString();
+    const updatedPrompt = { ...prompt, secretReady: true, expiresAt, hint: 'Secret locked! Guesser, make your move (3:00 limit).' };
     await service
       .from('game_rounds')
       .update({ prompt_payload: updatedPrompt, solution_payload: { answer: rawSecret } })
@@ -107,6 +109,10 @@ export async function POST(request, { params }) {
     }
   }
 
+  if (room.games.slug === 'shabd-guess' && typeof parsedMove.data.move?.guess === 'string') {
+    await validateWordWithFallback(parsedMove.data.move.guess);
+  }
+
   let outcome;
   try {
     outcome = evaluateMultiplayerMove(room.games.slug, parsedMove.data.move, round.solution_payload, {
@@ -117,6 +123,17 @@ export async function POST(request, { params }) {
     return errorResponse(request, err.message, 400, 'INVALID_MOVE');
   }
 
+  const normalizedMarks =
+    room.games.slug === 'lock-code' && Array.isArray(outcome.evaluation?.marks)
+      ? outcome.evaluation.marks.map((m) => (m === 'correct' ? 'correct' : 'absent'))
+      : outcome.evaluation?.marks;
+
+  const storedMovePayload = {
+    ...parsedMove.data.move,
+    ...(normalizedMarks ? { marks: normalizedMarks } : {}),
+    ...(typeof outcome.evaluation?.exact === 'number' ? { exact: outcome.evaluation.exact } : {})
+  };
+
   const { data: inserted, error } = await service
     .from('game_moves')
     .insert({
@@ -124,7 +141,7 @@ export async function POST(request, { params }) {
       round_id: round.id,
       user_id: auth.user.id,
       seq_number: parsedMove.data.seqNumber,
-      move_payload: parsedMove.data.move,
+      move_payload: storedMovePayload,
       is_valid: outcome.isValid,
       score_delta: outcome.scoreDelta
     })
