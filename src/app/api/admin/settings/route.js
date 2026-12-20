@@ -1,6 +1,6 @@
 import { getServiceClient } from '@/lib/supabase';
 import { requireAdmin, writeAuditLog } from '@/lib/auth';
-import { adminSettingPatchSchema } from '@/lib/validation';
+import { adminSettingPatchSchema, rewardedAdsValueSchema } from '@/lib/validation';
 import { jsonResponse, errorResponse, optionsResponse } from '@/lib/http';
 
 export const dynamic = 'force-dynamic';
@@ -24,8 +24,8 @@ export async function GET(request) {
   if (!rows.some((r) => r.key === 'rewarded_ads')) {
     rows.push({
       key: 'rewarded_ads',
-      value: { enabled: false, adSlotId: '' },
-      description: 'Show Watch Ad = +100 Coins / +1 Hint buttons on TrendPlay when AdSense is approved',
+      value: { enabled: false, adClientId: '', adSlotId: '', rewardCoins: 20, dailyLimit: 5, cooldownSec: 60 },
+      description: 'Google AdSense H5 Games Ads rewarded configuration',
       is_public: true,
       updated_at: null
     });
@@ -47,13 +47,22 @@ export async function PATCH(request) {
   const parsed = adminSettingPatchSchema.safeParse(body);
   if (!parsed.success) return errorResponse(request, 'Invalid setting payload', 400);
 
+  let finalValue = parsed.data.value;
+  if (parsed.data.key === 'rewarded_ads') {
+    const adParsed = rewardedAdsValueSchema.safeParse(parsed.data.value);
+    if (!adParsed.success) {
+      return errorResponse(request, adParsed.error.issues[0]?.message || 'Invalid rewarded_ads payload', 400);
+    }
+    finalValue = adParsed.data;
+  }
+
   const service = getServiceClient();
   const { data, error } = await service
     .from('game_settings')
     .upsert(
       {
         key: parsed.data.key,
-        value: parsed.data.value,
+        value: finalValue,
         is_public: parsed.data.key === 'rewarded_ads' ? true : undefined,
         updated_by: auth.user.id
       },

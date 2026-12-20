@@ -54,3 +54,31 @@ test('adminGamePatchSchema and adminBulkGameStatusSchema validate status and str
   });
   assert.equal(bulk.success, true);
 });
+
+import { rewardedAdsValueSchema } from '../src/lib/validation.js';
+
+test('rewardedAdsValueSchema validates publisher ID and numeric bounds', () => {
+  const valid = rewardedAdsValueSchema.safeParse({
+    enabled: true,
+    adClientId: 'ca-pub-1234567890123456',
+    adSlotId: '9876543210',
+    rewardCoins: 20,
+    dailyLimit: 5,
+    cooldownSec: 60
+  });
+  assert.equal(valid.success, true);
+
+  const badClient = rewardedAdsValueSchema.safeParse({
+    enabled: true,
+    adClientId: 'invalid-pub',
+    rewardCoins: 20
+  });
+  assert.equal(badClient.success, false);
+
+  const badCoins = rewardedAdsValueSchema.safeParse({
+    enabled: true,
+    adClientId: '',
+    rewardCoins: 500
+  });
+  assert.equal(badCoins.success, false);
+});

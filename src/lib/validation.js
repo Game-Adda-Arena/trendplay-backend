@@ -107,6 +107,19 @@ export const adminReportPatchSchema = z.object({
   resolutionNote: z.string().max(500).optional()
 });
 
+export const rewardedAdsValueSchema = z.object({
+  enabled: z.boolean().default(false),
+  adClientId: z
+    .string()
+    .trim()
+    .refine((v) => v === '' || /^ca-pub-\d+$/.test(v), 'adClientId must match ca-pub-<digits> or be empty')
+    .default(''),
+  adSlotId: z.string().trim().max(64).default(''),
+  rewardCoins: z.number().int().min(1).max(100).default(20),
+  dailyLimit: z.number().int().min(0).max(20).default(5),
+  cooldownSec: z.number().int().min(0).max(3600).default(60)
+});
+
 export const adminSettingPatchSchema = z.object({
   key: z.string().regex(/^[a-z0-9_.-]{3,64}$/),
   value: z.any()
