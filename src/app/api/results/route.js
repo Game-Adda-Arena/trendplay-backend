@@ -6,6 +6,7 @@ import { capScoreForGame } from '@/lib/game-validators';
 import { recordVerifiedResultStats } from '@/lib/stats';
 import { jsonResponse, errorResponse, optionsResponse } from '@/lib/http';
 import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
+import { assertGameLive } from '@/lib/game-status';
 
 export async function OPTIONS(request) {
   return optionsResponse(request);
@@ -33,6 +34,9 @@ export async function POST(request) {
   if (parsed.data.mode === 'daily') {
     return errorResponse(request, 'Daily results must be submitted via /api/daily/[slug]/attempt', 403, 'DAILY_SERVER_ONLY');
   }
+
+  const blocked = await assertGameLive(request, parsed.data.gameSlug);
+  if (blocked) return blocked;
 
   const service = getServiceClient();
   const { data: game } = await service

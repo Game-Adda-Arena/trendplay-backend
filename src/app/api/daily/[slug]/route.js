@@ -5,6 +5,7 @@ import { slugSchema } from '@/lib/validation';
 import { jsonResponse, errorResponse, optionsResponse } from '@/lib/http';
 import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
 import { DAILY_GAME_SLUGS, ensureDailyPuzzleForDate } from '@/lib/daily-bank';
+import { assertGameLive } from '@/lib/game-status';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,6 +20,9 @@ export async function GET(request, { params }) {
   const { slug } = await params;
   const parsed = slugSchema.safeParse(slug);
   if (!parsed.success) return errorResponse(request, 'Invalid game slug', 400);
+
+  const blocked = await assertGameLive(request, parsed.data);
+  if (blocked) return blocked;
 
   if (!isSupabaseConfigured()) {
     return errorResponse(request, 'Database not configured', 503, 'DB_UNCONFIGURED');

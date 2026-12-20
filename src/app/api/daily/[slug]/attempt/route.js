@@ -8,6 +8,7 @@ import { recordVerifiedResultStats } from '@/lib/stats';
 import { jsonResponse, errorResponse, optionsResponse } from '@/lib/http';
 import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
 import { logEvent } from '@/lib/logger';
+import { assertGameLive } from '@/lib/game-status';
 
 export async function OPTIONS(request) {
   return optionsResponse(request);
@@ -20,6 +21,9 @@ export async function POST(request, { params }) {
   const { slug } = await params;
   const parsedSlug = slugSchema.safeParse(slug);
   if (!parsedSlug.success) return errorResponse(request, 'Invalid game slug', 400);
+
+  const blocked = await assertGameLive(request, parsedSlug.data);
+  if (blocked) return blocked;
 
   const hasToken = Boolean(extractBearerToken(request));
   let auth = null;

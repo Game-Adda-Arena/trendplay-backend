@@ -4,6 +4,7 @@ import { matchmakingEnterSchema } from '@/lib/validation';
 import { buildRoundChallenge } from '@/lib/multiplayer';
 import { jsonResponse, errorResponse, optionsResponse } from '@/lib/http';
 import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
+import { assertGameLive } from '@/lib/game-status';
 
 export const dynamic = 'force-dynamic';
 
@@ -57,6 +58,9 @@ export async function POST(request) {
   }
   const parsed = matchmakingEnterSchema.safeParse(body);
   if (!parsed.success) return errorResponse(request, 'Invalid matchmaking options', 400);
+
+  const blocked = await assertGameLive(request, parsed.data.gameSlug);
+  if (blocked) return blocked;
 
   const service = getServiceClient();
 

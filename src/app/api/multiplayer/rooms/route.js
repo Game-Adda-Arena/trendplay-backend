@@ -4,6 +4,7 @@ import { createRoomSchema } from '@/lib/validation';
 import { createRoomWithRetry } from '@/lib/multiplayer';
 import { jsonResponse, errorResponse, optionsResponse } from '@/lib/http';
 import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
+import { assertGameLive } from '@/lib/game-status';
 
 export async function OPTIONS(request) {
   return optionsResponse(request);
@@ -46,6 +47,9 @@ export async function POST(request) {
 
   const parsed = createRoomSchema.safeParse(body);
   if (!parsed.success) return errorResponse(request, parsed.error.issues[0]?.message || 'Invalid room options', 400);
+
+  const blocked = await assertGameLive(request, parsed.data.gameSlug);
+  if (blocked) return blocked;
 
   const service = getServiceClient();
   const { data: game } = await service

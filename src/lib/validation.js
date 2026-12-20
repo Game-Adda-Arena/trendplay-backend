@@ -65,12 +65,30 @@ export const moveSchema = z.object({
   move: z.record(z.any())
 });
 
+const cleanMaintenanceMessage = z
+  .string()
+  .trim()
+  .max(280)
+  .transform((s) => s.replace(/<[^>]*>/g, ''))
+  .nullable()
+  .optional();
+
 export const adminGamePatchSchema = z.object({
   id: z.string().uuid(),
   is_active: z.boolean().optional(),
+  status: z.enum(['live', 'maintenance', 'hidden']).optional(),
+  maintenance_message: cleanMaintenanceMessage,
+  maintenance_until: z.string().datetime({ offset: true }).nullable().optional(),
   is_featured: z.boolean().optional(),
   tagline: z.string().max(140).optional(),
   sort_order: z.number().int().min(0).max(999).optional()
+});
+
+export const adminBulkGameStatusSchema = z.object({
+  slugs: z.array(slugSchema).min(1).max(50),
+  status: z.enum(['live', 'maintenance', 'hidden']),
+  message: cleanMaintenanceMessage,
+  until: z.string().datetime({ offset: true }).nullable().optional()
 });
 
 export const adminPuzzleCreateSchema = z.object({
