@@ -20,7 +20,17 @@ export async function GET(request) {
     .order('key', { ascending: true });
 
   if (error) return errorResponse(request, 'Failed to fetch settings', 500, 'DB_ERROR');
-  return jsonResponse(request, { settings: data || [] });
+  const rows = data || [];
+  if (!rows.some((r) => r.key === 'rewarded_ads')) {
+    rows.push({
+      key: 'rewarded_ads',
+      value: { enabled: false, adSlotId: '' },
+      description: 'Show Watch Ad = +100 Coins / +1 Hint buttons on TrendPlay when AdSense is approved',
+      is_public: true,
+      updated_at: null
+    });
+  }
+  return jsonResponse(request, { settings: rows });
 }
 
 export async function PATCH(request) {
@@ -40,8 +50,15 @@ export async function PATCH(request) {
   const service = getServiceClient();
   const { data, error } = await service
     .from('game_settings')
-    .update({ value: parsed.data.value, updated_by: auth.user.id })
-    .eq('key', parsed.data.key)
+    .upsert(
+      {
+        key: parsed.data.key,
+        value: parsed.data.value,
+        is_public: parsed.data.key === 'rewarded_ads' ? true : undefined,
+        updated_by: auth.user.id
+      },
+      { onConflict: 'key' }
+    )
     .select('key, value, updated_at')
     .single();
 
