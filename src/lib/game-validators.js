@@ -9,13 +9,13 @@ export const SHABD_MAX_ATTEMPTS = 5;
  * Zero eval() / Function() usage anywhere.
  */
 
-export function evaluateWordGuess(guessRaw, targetRaw) {
+export function evaluateWordGuess(guessRaw, targetRaw, { allowFallback = false } = {}) {
   const guess = String(guessRaw || '').trim().toUpperCase();
   const target = String(targetRaw || '').trim().toUpperCase();
   if (guess.length !== target.length || !/^[A-Z]+$/.test(guess)) {
     throw new Error(`Guess must be exactly ${target.length} letters`);
   }
-  if (target.length === 5 && !isValidFiveLetterWord(guess)) {
+  if (target.length === 5 && !allowFallback && !isValidFiveLetterWord(guess)) {
     throw new Error('Not in word list');
   }
 
@@ -302,7 +302,7 @@ export function evaluateMultiplayerMove(gameSlug, movePayload, roundSolution, co
   }
 
   if (gameSlug === 'shabd-guess') {
-    const ev = evaluateWordGuess(movePayload.guess, roundSolution.answer);
+    const ev = evaluateWordGuess(movePayload.guess, roundSolution.answer, { allowFallback: Boolean(context.allowFallbackWord) });
     return {
       isValid: true,
       evaluation: ev,

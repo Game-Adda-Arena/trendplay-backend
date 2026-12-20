@@ -445,15 +445,18 @@ export async function POST(request, { params }) {
     }
   }
 
+  let allowFallbackWord = false;
   if (room.games.slug === 'shabd-guess' && typeof parsedMove.data.move?.guess === 'string') {
-    await validateWordWithFallback(parsedMove.data.move.guess);
+    const wordCheck = await validateWordWithFallback(parsedMove.data.move.guess);
+    allowFallbackWord = Boolean(wordCheck?.valid);
   }
 
   let outcome;
   try {
     outcome = evaluateMultiplayerMove(room.games.slug, parsedMove.data.move, round.solution_payload, {
       serverNowMs: Date.now(),
-      flashAtMs: round.solution_payload?.flashAtMs ?? null
+      flashAtMs: round.solution_payload?.flashAtMs ?? null,
+      allowFallbackWord
     });
   } catch (err) {
     return errorResponse(request, err.message, 400, 'INVALID_MOVE');
@@ -513,6 +516,15 @@ export async function POST(request, { params }) {
     ]);
     const uniqueSubmitters = new Set((roundMoves || []).map((m) => m.user_id)).size;
     if (uniqueSubmitters >= (totalPlayers || 2)) advance = true;
+  }
+
+  // For shabd-guess, advance the round after 5 guesses even if not solved
+  if (!advance && room.games.slug === 'shabd-guess') {
+    const { count: guessCount } = await service
+      .from('game_moves')
+      .select('id', { count: 'exact', head: true })
+      .eq('round_id', round.id);
+    if ((guessCount || 0) >= 5) advance = true;
   }
 
   if (advance) {
