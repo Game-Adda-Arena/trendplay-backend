@@ -69,9 +69,55 @@ export async function POST(request, { params }) {
 
   if (!round || round.ended_at) return errorResponse(request, 'Round is closed', 409, 'ROUND_CLOSED');
   const prompt = round.prompt_payload || {};
-  const isSimultaneous = prompt.type === 'npat' || prompt.type === 'imposter' || prompt.type === 'word-blanks';
+  const isTimeoutAction = parsedMove.data.move?.action === 'timeout';
+  const isSimultaneous = isTimeoutAction || prompt.type === 'npat' || prompt.type === 'imposter' || prompt.type === 'word-blanks';
   if (!isSimultaneous && round.active_turn_user_id && round.active_turn_user_id !== auth.user.id) {
     return errorResponse(request, 'Not your turn', 403, 'OUT_OF_TURN');
+  }
+  if (isTimeoutAction) {
+    if (!prompt.expiresAt || Date.now() < new Date(prompt.expiresAt).getTime()) {
+      return errorResponse(request, 'Round timer has not expired yet', 409, 'ROUND_NOT_EXPIRED');
+    }
+    if (prompt.setterId && prompt.secretReady) {
+      const { data: sMem } = await service.from('room_players').select('score').eq('room_id', room.id).eq('user_id', prompt.setterId).maybeSingle();
+      await service.from('room_players').update({ score: (sMem?.score || 0) + 200 }).eq('room_id', room.id).eq('user_id', prompt.setterId);
+    }
+    await service.from('game_rounds').update({ ended_at: new Date().toISOString() }).eq('id', round.id);
+    await service.from('multiplayer_rooms').update({ last_activity_at: new Date().toISOString() }).eq('id', room.id);
+
+    let nextRound = null;
+    let matchResult = null;
+    if (room.current_round >= room.total_rounds) {
+      matchResult = await finalizeRoomMatch(service, room);
+    } else {
+      const nextNum = room.current_round + 1;
+      const { data: orderedPlayers } = await service
+        .from('room_players')
+        .select('user_id')
+        .eq('room_id', room.id)
+        .order('joined_at', { ascending: true });
+      const challenge = buildRoundChallenge(room.games.slug, nextNum, (orderedPlayers || []).map((p) => p.user_id));
+      await service.from('multiplayer_rooms').update({ current_round: nextNum }).eq('id', room.id);
+      const { data: nr } = await service
+        .from('game_rounds')
+        .upsert(
+          {
+            room_id: room.id,
+            round_number: nextNum,
+            prompt_payload: challenge.prompt,
+            solution_payload: challenge.solution
+          },
+          { onConflict: 'room_id,round_number' }
+        )
+        .select('id, round_number, prompt_payload, started_at')
+        .single();
+      nextRound = nr;
+    }
+    return jsonResponse(
+      request,
+      { ok: true, timedOut: true, roundAdvanced: true, nextRound, matchFinished: Boolean(matchResult), matchResult },
+      { status: 200 }
+    );
   }
   if (parsedMove.data.move?.action === 'set_secret') {
     if (!prompt.setterId || prompt.setterId !== auth.user.id) {
@@ -596,6 +642,25 @@ export async function POST(request, { params }) {
     room.games.slug === 'lock-code' && Array.isArray(outcome.evaluation?.marks)
       ? outcome.evaluation.marks.map((m) => (m === 'correct' ? 'correct' : 'absent'))
       : outcome.evaluation?.marks;
+
+  if (!outcome.roundWon && (room.games.slug === 'shabd-guess' || room.games.slug === 'lock-code') && Array.isArray(normalizedMarks)) {
+    const { data: priorMoves } = await service
+      .from('game_moves')
+      .select('move_payload')
+      .eq('round_id', round.id)
+      .eq('user_id', auth.user.id);
+    const priorGreen = new Set();
+    for (const pm of priorMoves || []) {
+      const mArr = pm.move_payload?.marks;
+      if (Array.isArray(mArr)) {
+        mArr.forEach((m, idx) => {
+          if (m === 'correct') priorGreen.add(idx);
+        });
+      }
+    }
+    const newGreens = normalizedMarks.filter((m, idx) => m === 'correct' && !priorGreen.has(idx)).length;
+    outcome.scoreDelta = room.games.slug === 'shabd-guess' ? newGreens * 25 : newGreens * 40;
+  }
 
   const storedMovePayload = {
     ...parsedMove.data.move,
