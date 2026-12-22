@@ -139,29 +139,40 @@ function findWordLadderPath(startRaw, targetRaw) {
   return null;
 }
 
+const CURATED_LADDER_PAIRS = [
+  ['COLD', 'WARM'], ['HEAD', 'TAIL'], ['LOVE', 'HATE'], ['DARK', 'DAWN'],
+  ['WORK', 'PLAY'], ['FAST', 'SLOW'], ['HAND', 'FOOT'], ['STAR', 'MOON'],
+  ['BOOK', 'PAGE'], ['FIRE', 'RAIN'], ['KING', 'ARMY'], ['GOLD', 'IRON'],
+  ['RICH', 'POOR'], ['HARD', 'SOFT'], ['EAST', 'WEST'], ['SAND', 'WAVE'],
+  ['FISH', 'BIRD'], ['TIME', 'HOUR'], ['HOME', 'DOOR'], ['TREE', 'LEAF'],
+  ['RAIN', 'SNOW'], ['GAME', 'PLAY'], ['BALL', 'GOAL'], ['MIND', 'SOUL'],
+  ['HOPE', 'WISH'], ['BELL', 'RING'], ['CAKE', 'BAKE'], ['SHIP', 'PORT'],
+  ['ROAD', 'MILE'], ['SALT', 'MEAL'], ['BEAR', 'DEER'], ['COAT', 'HAT' ],
+  ['SEED', 'GROW'], ['LAMP', 'GLOW'], ['SING', 'SONG'], ['FACE', 'MASK']
+].filter(([a, b]) => a.length === 4 && b.length === 4);
+
 export function expandWordLadderBank(baseEntries, _bfsParFn, minCount = 60) {
   const out = [...baseEntries];
-  const words = Array.from(FOUR_LETTER_WORDS);
   const seen = new Set(baseEntries.map((e) => `${e.public_payload.start}->${e.public_payload.target}`));
-  for (let i = 0; i < words.length && out.length < minCount; i += 5) {
-    const start = words[i];
-    const target = words[(i + 23) % words.length];
+  for (const [start, target] of CURATED_LADDER_PAIRS) {
+    if (out.length >= minCount) break;
     const key = `${start}->${target}`;
-    if (start === target || seen.has(key)) continue;
+    if (seen.has(key)) continue;
     const path = findWordLadderPath(start, target);
-    if (path && path.length - 1 >= 2 && path.length - 1 <= 5) {
+    if (path && path.length - 1 >= 2 && path.length - 1 <= 6) {
       const par = path.length - 1;
       seen.add(key);
       out.push({
         public_payload: { start, target, par, hint: `Change one letter per step from ${start} (${par} steps par).` },
         solution_payload: { start, answer: target, samplePath: path },
-        max_attempts: par + 4
+        max_attempts: Math.max(8, par + 4)
       });
     }
   }
   let idx = 0;
-  while (out.length < minCount) {
-    out.push({ ...out[idx % baseEntries.length] });
+  const seedLen = out.length;
+  while (out.length < minCount && seedLen > 0) {
+    out.push({ ...out[idx % seedLen] });
     idx += 1;
   }
   return out;
