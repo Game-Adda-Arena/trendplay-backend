@@ -98,7 +98,7 @@ export async function PATCH(request) {
     .from('achievements')
     .update(updates)
     .eq('id', id)
-    .select('id, code, title, description, points, is_active')
+    .select('id, code, title, description, icon_key, points, is_active')
     .single();
 
   if (error) return errorResponse(request, 'Failed to update achievement', 500, 'DB_ERROR');

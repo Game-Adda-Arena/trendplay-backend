@@ -157,6 +157,7 @@ export const adminAchievementPatchSchema = z.object({
   id: z.string().uuid(),
   title: z.string().trim().min(2).max(80).optional(),
   description: z.string().trim().min(4).max(240).optional(),
+  icon_key: z.string().trim().min(1).max(40).optional(),
   points: z.number().int().min(0).max(5000).optional(),
   is_active: z.boolean().optional()
 });
