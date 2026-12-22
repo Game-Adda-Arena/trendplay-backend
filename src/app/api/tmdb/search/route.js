@@ -31,7 +31,8 @@ export async function GET(request) {
     if (!/^\d{1,10}$/.test(movieId)) {
       return errorResponse(request, 'Numeric movie id is required for credits', 400);
     }
-    url = new URL(`https://api.themoviedb.org/3/movie/${movieId}/credits`);
+    url = new URL(`https://api.themoviedb.org/3/movie/${movieId}`);
+    url.searchParams.set('append_to_response', 'credits');
   } else if (type === 'person_credits') {
     if (!/^\d{1,10}$/.test(movieId)) {
       return errorResponse(request, 'Numeric person id is required for person_credits', 400);
@@ -64,41 +65,33 @@ export async function GET(request) {
     const json = await res.json();
 
     if (type === 'credits') {
-      const cast = (json.cast || []).slice(0, 10).map((c) => ({
+      const cred = json.credits || json;
+      const cast = (cred.cast || []).slice(0, 16).map((c) => ({
         id: c.id,
         name: c.name,
         character: c.character || '',
         profileUrl: c.profile_path ? `https://image.tmdb.org/t/p/w185${c.profile_path}` : null
       }));
-      const directors = (json.crew || [])
+      const directors = (cred.crew || [])
         .filter((c) => c.job === 'Director')
         .slice(0, 3)
         .map((d) => ({ id: d.id, name: d.name }));
-      let movieDetails = null;
-      try {
-        const detailUrl = `https://api.themoviedb.org/3/movie/${movieId}${token.startsWith('eyJ') ? '' : `?api_key=${token}`}`;
-        const dRes = await fetch(detailUrl, { headers, next: { revalidate: 3600 } });
-        if (dRes.ok) {
-          const dJson = await dRes.json();
-          movieDetails = {
-            id: dJson.id,
-            title: dJson.title,
-            year: dJson.release_date ? dJson.release_date.slice(0, 4) : '',
-            overview: dJson.overview ? String(dJson.overview).slice(0, 140) : '',
-            posterUrl: dJson.poster_path ? `https://image.tmdb.org/t/p/w342${dJson.poster_path}` : null
-          };
-        }
-      } catch {
-        // optional details
-      }
+      const movieDetails = json.title
+        ? {
+            id: json.id,
+            title: json.title,
+            year: json.release_date ? json.release_date.slice(0, 4) : '',
+            overview: json.overview ? String(json.overview).slice(0, 140) : '',
+            posterUrl: json.poster_path ? `https://image.tmdb.org/t/p/w342${json.poster_path}` : null
+          }
+        : null;
       return jsonResponse(
         request,
         {
           movieId: Number(movieId),
           movie: movieDetails,
           cast,
-          directors,
-          attribution: 'This product uses the TMDB API but is not endorsed or certified by TMDB.'
+          directors
         },
         { cacheControl: 'public, s-maxage=3600, stale-while-revalidate=7200' }
       );
@@ -125,14 +118,13 @@ export async function GET(request) {
       }
       const credits = Array.from(byId.values())
         .sort((a, b) => b.popularity - a.popularity)
-        .slice(0, 16)
+        .slice(0, 40)
         .map(({ popularity: _p, ...rest }) => rest);
       return jsonResponse(
         request,
         {
           personId: Number(movieId),
-          credits,
-          attribution: 'This product uses the TMDB API but is not endorsed or certified by TMDB.'
+          credits
         },
         { cacheControl: 'public, s-maxage=3600, stale-while-revalidate=7200' }
       );
