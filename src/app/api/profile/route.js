@@ -1,4 +1,4 @@
-import { getAnonClient } from '@/lib/supabase';
+import { getAnonClient, getServiceClient, isServiceRoleConfigured } from '@/lib/supabase';
 import { requireUser } from '@/lib/auth';
 import { profileUpdateSchema } from '@/lib/validation';
 import { jsonResponse, errorResponse, optionsResponse } from '@/lib/http';
@@ -71,4 +71,30 @@ export async function PATCH(request) {
     return errorResponse(request, 'Failed to update profile', 500, 'DB_ERROR');
   }
   return jsonResponse(request, { profile: data });
+}
+
+export async function DELETE(request) {
+  const auth = await requireUser(request);
+  if (auth.error) return errorResponse(request, auth.error, auth.status, 'UNAUTHORIZED');
+
+  const userId = auth.user.id;
+  const adminClient = isServiceRoleConfigured() ? getServiceClient() : getAnonClient(auth.token);
+
+  await Promise.allSettled([
+    adminClient.from('game_results').delete().eq('user_id', userId),
+    adminClient.from('player_stats').delete().eq('user_id', userId),
+    adminClient.from('player_streaks').delete().eq('user_id', userId),
+    adminClient.from('user_shop_inventory').delete().eq('user_id', userId),
+    adminClient.from('user_achievements').delete().eq('user_id', userId),
+    adminClient.from('profiles').delete().eq('id', userId)
+  ]);
+
+  if (isServiceRoleConfigured()) {
+    const { error: delAuthErr } = await adminClient.auth.admin.deleteUser(userId);
+    if (delAuthErr) {
+      return errorResponse(request, 'Profile data cleared, but auth user removal failed', 500, 'AUTH_DELETE_ERROR');
+    }
+  }
+
+  return jsonResponse(request, { deleted: true });
 }
