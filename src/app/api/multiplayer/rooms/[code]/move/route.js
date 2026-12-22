@@ -116,7 +116,20 @@ export async function POST(request, { params }) {
     }
     return jsonResponse(
       request,
-      { ok: true, timedOut: true, roundAdvanced: true, nextRound, matchFinished: Boolean(matchResult), matchResult },
+      {
+        ok: true,
+        timedOut: true,
+        roundAdvanced: true,
+        roundSummary: {
+          roundNumber: room.current_round,
+          wonBy: prompt.setterId && prompt.secretReady ? prompt.setterId : null,
+          secretAnswer: round.solution_payload?.answer || prompt.targetMovie?.title || null,
+          pointsDelta: prompt.setterId && prompt.secretReady ? 200 : 0
+        },
+        nextRound,
+        matchFinished: Boolean(matchResult),
+        matchResult
+      },
       { status: 200 }
     );
   }
@@ -875,6 +888,15 @@ export async function POST(request, { params }) {
     }
   }
 
+  const roundSummary = advance
+    ? {
+        roundNumber: room.current_round,
+        wonBy: outcome.roundWon ? auth.user.id : (prompt.setterId || null),
+        secretAnswer: round.solution_payload?.answer || null,
+        pointsDelta: outcome.scoreDelta || 0
+      }
+    : null;
+
   return jsonResponse(
     request,
     {
@@ -883,6 +905,7 @@ export async function POST(request, { params }) {
       scoreDelta: outcome.scoreDelta,
       roundWon: outcome.roundWon,
       roundAdvanced: advance,
+      roundSummary,
       nextRound,
       matchFinished: Boolean(matchResult),
       matchResult
