@@ -9,7 +9,31 @@ function rememberWord(word) {
   if (word.length === 4 && FOUR_LETTER_WORDS.size < 10000) FOUR_LETTER_WORDS.add(word);
 }
 
-export async function validateWordWithFallback(wordRaw) {
+function isPronounceableFiveLetter(word) {
+  if (!/^[A-Z]{5}$/.test(word)) return false;
+  if (!/[AEIOUY]/.test(word)) return false;
+  if (/([A-Z])\1\1/.test(word)) return false; // block AAA.., ZZZ..
+  if (new Set(word).size < 2) return false;
+  return true;
+}
+
+export async function getWordDefinition(wordRaw) {
+  const word = String(wordRaw || '').trim().toUpperCase();
+  if (!/^[A-Z]{3,12}$/.test(word)) return null;
+  try {
+    const res = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${word.toLowerCase()}`, {
+      signal: AbortSignal.timeout(2500)
+    });
+    if (!res.ok) return null;
+    const json = await res.json();
+    const def = json?.[0]?.meanings?.[0]?.definitions?.[0]?.definition;
+    return typeof def === 'string' && def.trim() ? def.trim().slice(0, 140) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function validateWordWithFallback(wordRaw, { allowPlayerSubmitted = false } = {}) {
   const word = String(wordRaw || '').trim().toUpperCase();
   if (!/^[A-Z]{3,12}$/.test(word)) {
     return { valid: false, source: 'invalid_format' };
@@ -78,6 +102,12 @@ export async function validateWordWithFallback(wordRaw) {
     } catch {
       networkFailed = true;
     }
+  }
+
+  if (!valid && allowPlayerSubmitted && isPronounceableFiveLetter(word)) {
+    valid = true;
+    source = 'player_submitted';
+    networkFailed = false;
   }
 
   if (valid) {

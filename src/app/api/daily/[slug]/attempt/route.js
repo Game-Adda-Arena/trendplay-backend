@@ -70,7 +70,7 @@ export async function POST(request, { params }) {
   const maxAttempts = puzzle.max_attempts || game.max_attempts || 6;
 
   if ((game.slug === 'shabd-guess' || game.slug === 'word-ladder') && typeof parsedBody.data.guess === 'string') {
-    await validateWordWithFallback(parsedBody.data.guess);
+    await validateWordWithFallback(parsedBody.data.guess, { allowPlayerSubmitted: game.slug === 'shabd-guess' });
   }
 
   // Guest-first server evaluation when no cloud session token is present

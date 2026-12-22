@@ -623,7 +623,7 @@ export async function POST(request, { params }) {
 
   let allowFallbackWord = false;
   if (room.games.slug === 'shabd-guess' && typeof parsedMove.data.move?.guess === 'string') {
-    const wordCheck = await validateWordWithFallback(parsedMove.data.move.guess);
+    const wordCheck = await validateWordWithFallback(parsedMove.data.move.guess, { allowPlayerSubmitted: true });
     allowFallbackWord = Boolean(wordCheck?.valid);
   }
 

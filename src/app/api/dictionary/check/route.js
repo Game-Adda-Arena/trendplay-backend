@@ -1,6 +1,6 @@
 import { jsonResponse, errorResponse, optionsResponse } from '@/lib/http';
 import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
-import { validateWordWithFallback } from '@/lib/word-fallback';
+import { validateWordWithFallback, getWordDefinition } from '@/lib/word-fallback';
 
 export async function OPTIONS(request) {
   return optionsResponse(request);
@@ -16,6 +16,9 @@ export async function GET(request) {
     return errorResponse(request, 'Invalid word parameter', 400);
   }
 
-  const result = await validateWordWithFallback(word);
-  return jsonResponse(request, { word, valid: result.valid, source: result.source });
+  const allowPlayerSubmitted = searchParams.get('submit') === '1';
+  const wantDefine = searchParams.get('define') === '1';
+  const result = await validateWordWithFallback(word, { allowPlayerSubmitted });
+  const definition = wantDefine ? await getWordDefinition(word) : undefined;
+  return jsonResponse(request, { word, valid: result.valid, source: result.source, ...(definition ? { definition } : {}) });
 }

@@ -13,7 +13,7 @@ export function expandShabdBank(baseEntries, minCount = 60) {
     if (seen.has(word)) continue;
     seen.add(word);
     out.push({
-      public_payload: { wordLength: 5, hint: `Starts with "${word[0]}" in today's 5-letter challenge` },
+      public_payload: { wordLength: 5, hint: '5-letter Hindi-English or English daily word' },
       solution_payload: { answer: word },
       max_attempts: 5
     });
