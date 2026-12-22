@@ -115,15 +115,16 @@ export function evaluateEquationGuess(guessRaw, targetRaw) {
 export function evaluateLockCode(guessRaw, secretRaw) {
   const guess = String(guessRaw || '').trim();
   const secret = String(secretRaw || '').trim();
-  if (!/^\d{4}$/.test(guess)) {
-    throw new Error('Lock code must be exactly 4 digits');
+  const len = secret.length === 3 ? 3 : 4;
+  if (!new RegExp(`^\\d{${len}}$`).test(guess)) {
+    throw new Error(`Lock code must be exactly ${len} digits`);
   }
   let exact = 0;
   let present = 0;
   const sCounts = {};
   const gCounts = {};
 
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < len; i++) {
     if (guess[i] === secret[i]) {
       exact += 1;
     } else {

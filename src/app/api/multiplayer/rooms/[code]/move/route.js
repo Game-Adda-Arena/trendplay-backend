@@ -4,6 +4,7 @@ import { requireUser } from '@/lib/auth';
 import { roomCodeSchema, moveSchema } from '@/lib/validation';
 import { evaluateMultiplayerMove } from '@/lib/game-validators';
 import { validateWordWithFallback } from '@/lib/word-fallback';
+import { generateThreeDigitPuzzle } from '@/lib/lock-code-three-digit';
 import { buildRoundChallenge, finalizeRoomMatch } from '@/lib/multiplayer';
 import { jsonResponse, errorResponse, optionsResponse } from '@/lib/http';
 import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
@@ -133,6 +134,29 @@ export async function POST(request, { params }) {
         return errorResponse(request, 'Choose a valid 5-letter word from the dictionary', 400, 'INVALID_SECRET');
       }
     } else if (room.games.slug === 'lock-code') {
+      const isThree = parsedMove.data.move?.variant === '3digit';
+      if (isThree) {
+        if (!/^\d{3}$/.test(rawSecret)) {
+          return errorResponse(request, 'Choose a 3-digit PIN (0-9)', 400, 'INVALID_SECRET');
+        }
+        const puzzle3 = generateThreeDigitPuzzle(rawSecret);
+        const expiresAt = new Date(Date.now() + 60000).toISOString();
+        const updatedPrompt = {
+          ...prompt,
+          secretReady: true,
+          variant: '3digit',
+          length: 3,
+          clues: puzzle3.clues,
+          expiresAt,
+          hint: '3-Digit Reel locked! Crack it in 60s using the 5 clues.'
+        };
+        await service
+          .from('game_rounds')
+          .update({ prompt_payload: updatedPrompt, solution_payload: { answer: puzzle3.answer } })
+          .eq('id', round.id);
+        await service.from('multiplayer_rooms').update({ last_activity_at: new Date().toISOString() }).eq('id', room.id);
+        return jsonResponse(request, { secretSet: true, roundPrompt: updatedPrompt }, { status: 200 });
+      }
       if (!/^\d{4}$/.test(rawSecret)) {
         return errorResponse(request, 'Choose a 4-digit PIN (0-9)', 400, 'INVALID_SECRET');
       }
