@@ -70,7 +70,7 @@ export async function POST(request, { params }) {
   if (!round || round.ended_at) return errorResponse(request, 'Round is closed', 409, 'ROUND_CLOSED');
   const prompt = round.prompt_payload || {};
   const isTimeoutAction = parsedMove.data.move?.action === 'timeout';
-  const isSimultaneous = isTimeoutAction || prompt.type === 'npat' || prompt.type === 'imposter' || prompt.type === 'word-blanks';
+  const isSimultaneous = isTimeoutAction || prompt.type === 'npat' || prompt.type === 'imposter' || prompt.type === 'word-blanks' || prompt.type === 'film-link';
   if (!isSimultaneous && round.active_turn_user_id && round.active_turn_user_id !== auth.user.id) {
     return errorResponse(request, 'Not your turn', 403, 'OUT_OF_TURN');
   }
@@ -140,6 +140,30 @@ export async function POST(request, { params }) {
       if (!/^[A-Z]{3,10}$/.test(rawSecret)) {
         return errorResponse(request, 'Choose a 3 to 10 letter word (A-Z)', 400, 'INVALID_SECRET');
       }
+    } else if (room.games.slug === 'film-link') {
+      const startM = parsedMove.data.move?.startMovie;
+      const targetM = parsedMove.data.move?.targetMovie;
+      if (!startM?.id || !startM?.title || !targetM?.id || !targetM?.title || Number(startM.id) === Number(targetM.id)) {
+        return errorResponse(request, 'Choose two different Start and Target movies', 400, 'INVALID_SECRET');
+      }
+      const expiresAt = new Date(Date.now() + 180000).toISOString();
+      const updatedPrompt = {
+        ...prompt,
+        secretReady: true,
+        expiresAt,
+        industry: String(parsedMove.data.move?.industry || 'bollywood'),
+        startMovie: { id: Number(startM.id), title: String(startM.title), year: String(startM.year || ''), posterUrl: startM.posterUrl || null },
+        targetMovie: { id: Number(targetM.id), title: String(targetM.title), year: String(targetM.year || ''), posterUrl: targetM.posterUrl || null },
+        path: [{ type: 'movie', id: Number(startM.id), title: String(startM.title) }],
+        phase: 'pick_actor',
+        hint: `Movies locked! Link "${startM.title}" to "${targetM.title}"!`
+      };
+      await service
+        .from('game_rounds')
+        .update({ prompt_payload: updatedPrompt, solution_payload: { type: 'film-link', targetMovieId: Number(targetM.id) } })
+        .eq('id', round.id);
+      await service.from('multiplayer_rooms').update({ last_activity_at: new Date().toISOString() }).eq('id', room.id);
+      return jsonResponse(request, { secretSet: true, roundPrompt: updatedPrompt }, { status: 200 });
     }
     const expiresAt = new Date(Date.now() + 180000).toISOString();
     const updatedPrompt = {
@@ -161,6 +185,80 @@ export async function POST(request, { params }) {
       .eq('id', round.id);
     await service.from('multiplayer_rooms').update({ last_activity_at: new Date().toISOString() }).eq('id', room.id);
     return jsonResponse(request, { secretSet: true, roundPrompt: updatedPrompt }, { status: 200 });
+  }
+
+  if (prompt.type === 'film-link') {
+    if (!prompt.secretReady) {
+      return errorResponse(request, 'Waiting for setter to choose the two movies first', 409, 'WAITING_FOR_SECRET');
+    }
+    if (prompt.setterId === auth.user.id) {
+      return errorResponse(request, 'Setter watches live while opponent links the movies', 403, 'SETTER_CANNOT_GUESS');
+    }
+    const mv = parsedMove.data.move || {};
+    let nextPath = Array.isArray(prompt.path) ? [...prompt.path] : [];
+    let nextPhase = prompt.phase || 'pick_actor';
+    let wonRound = false;
+
+    if (mv.action === 'step_back') {
+      if (nextPath.length > 1) {
+        nextPath = nextPath.slice(0, -1);
+        nextPhase = nextPath[nextPath.length - 1].type === 'movie' ? 'pick_actor' : 'pick_movie';
+      }
+    } else if (mv.action === 'hop' && mv.node?.id && mv.node?.title && (mv.node.type === 'person' || mv.node.type === 'movie')) {
+      nextPath.push({ type: mv.node.type, id: Number(mv.node.id), title: String(mv.node.title).slice(0, 80) });
+      nextPhase = mv.node.type === 'person' ? 'pick_movie' : 'pick_actor';
+      const targetId = Number(round.solution_payload?.targetMovieId || prompt.targetMovie?.id);
+      const targetTitle = String(prompt.targetMovie?.title || '').trim().toLowerCase();
+      if (mv.node.type === 'movie' && (Number(mv.node.id) === targetId || String(mv.node.title).trim().toLowerCase() === targetTitle)) {
+        wonRound = true;
+      }
+    } else {
+      return errorResponse(request, 'Invalid Film Link move', 400, 'INVALID_MOVE');
+    }
+
+    const updatedPrompt = { ...prompt, path: nextPath, phase: nextPhase };
+    let nextRound = null;
+    let matchResult = null;
+    await service
+      .from('game_rounds')
+      .update({ prompt_payload: updatedPrompt, ...(wonRound ? { ended_at: new Date().toISOString() } : {}) })
+      .eq('id', round.id);
+
+    if (wonRound) {
+      const hops = Math.floor((nextPath.length - 1) / 2);
+      const delta = Math.max(300, 1400 - Math.max(0, hops - 2) * 200);
+      const { data: gMem } = await service.from('room_players').select('score').eq('room_id', room.id).eq('user_id', auth.user.id).maybeSingle();
+      await service.from('room_players').update({ score: (gMem?.score || 0) + delta }).eq('room_id', room.id).eq('user_id', auth.user.id);
+      if (room.current_round >= room.total_rounds) {
+        matchResult = await finalizeRoomMatch(service, room);
+      } else {
+        const nextNum = room.current_round + 1;
+        const { data: orderedPlayers } = await service
+          .from('room_players')
+          .select('user_id')
+          .eq('room_id', room.id)
+          .order('joined_at', { ascending: true });
+        const challenge = buildRoundChallenge(room.games.slug, nextNum, (orderedPlayers || []).map((p) => p.user_id));
+        await service.from('multiplayer_rooms').update({ current_round: nextNum }).eq('id', room.id);
+        const { data: nr } = await service
+          .from('game_rounds')
+          .upsert(
+            {
+              room_id: room.id,
+              round_number: nextNum,
+              prompt_payload: challenge.prompt,
+              solution_payload: challenge.solution
+            },
+            { onConflict: 'room_id,round_number' }
+          )
+          .select('id, round_number, prompt_payload, started_at')
+          .single();
+        nextRound = nr;
+      }
+    }
+
+    await service.from('multiplayer_rooms').update({ last_activity_at: new Date().toISOString() }).eq('id', room.id);
+    return jsonResponse(request, { ok: true, roundPrompt: updatedPrompt, roundWon: wonRound, roundAdvanced: wonRound, nextRound, matchFinished: Boolean(matchResult), matchResult }, { status: 200 });
   }
 
   if (prompt.type === 'word-blanks') {

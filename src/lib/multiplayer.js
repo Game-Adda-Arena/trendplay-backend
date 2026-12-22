@@ -166,6 +166,24 @@ export function buildRoundChallenge(gameSlug, roundNumber = 1, playerIds = []) {
       }
     };
   }
+  if (gameSlug === 'film-link') {
+    const setterId = playerIds[(roundNumber - 1) % Math.max(1, playerIds.length)] || null;
+    return {
+      prompt: {
+        type: 'film-link',
+        gameSlug,
+        setterId,
+        secretReady: false,
+        industry: 'bollywood',
+        startMovie: null,
+        targetMovie: null,
+        path: [],
+        phase: 'pick_actor',
+        hint: 'Player 1 is choosing Start & Target movies...'
+      },
+      solution: { type: 'film-link', targetMovieId: null }
+    };
+  }
   if (gameSlug === 'word-blanks') {
     const setterId = playerIds[(roundNumber - 1) % Math.max(1, playerIds.length)] || null;
     return {
